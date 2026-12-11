@@ -1,4 +1,5 @@
-//! `def0 hook claude-post-tool` end to end (SPEC §17.1, D-034): exit 0 always;
+//! `def0 hook claude-post-tool` end to end (SPEC §17.1, D-034): exit 0 (2 only
+//! when the decision cannot be written, D-044, tested in `hook.rs`);
 //! CLEAN prints nothing, FLAG warns, BLOCK and ERROR withhold the output with
 //! its shape kept and end the turn; no scanned content reaches any output.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -53,7 +54,11 @@ fn run_raw(input: &[u8], args: &[&str], env: &[(&str, &str)]) -> Run {
     let out = child.wait_with_output().unwrap();
     let stdout = String::from_utf8(out.stdout).unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    assert_eq!(out.status.code(), Some(0), "hook always exits 0: {stderr}");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "a written decision exits 0: {stderr}"
+    );
     assert!(
         !stdout.contains(MARKER) && !stderr.contains(MARKER),
         "scanned content reached the output"
