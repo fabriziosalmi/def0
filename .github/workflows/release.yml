@@ -90,4 +90,4 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
-            --title "$TAG" --notes "Static def0 binaries for $TAG. Verify with: gh attestation verify <file> --repo $GITHUB_REPOSITORY"
+            --title "$TAG" --notes "Static def0 binaries for $TAG. Verify with: gh attestation verify <file> --repo $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/release.yml"
