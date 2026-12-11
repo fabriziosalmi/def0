@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+type: software
+message: "If you use def0 in research, benchmarks, or production documentation, please cite it as below."
+title: "def0"
+abstract: "Deterministic, fail-closed supply-chain gate for repositories, patches, pull requests and AI coding agents."
+authors:
+  - family-names: "Salmi"
+    given-names: "Fabrizio"
+    alias: "fabriziosalmi"
+repository-code: "https://github.com/fabriziosalmi/def0"
+url: "https://github.com/fabriziosalmi/def0"
+license: "MIT"
+version: "0.1.1"
+date-released: "2026-12-11"
+keywords:
+  - "supply-chain-security"
+  - "static-analysis"
+  - "security"
+  - "ai-agents"
+  - "prompt-injection"
+  - "github-actions"
+  - "rust"
