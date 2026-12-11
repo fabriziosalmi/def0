@@ -23,6 +23,9 @@ const REPLACED_UNREAD_MSG: &str = "A force-push replaced a version of this pull 
 pub const MAX_PAGES: usize = 100;
 /// More commits across all versions than this is ERROR.
 pub const MAX_COMMITS: usize = 1_000;
+/// Paths per `git diff` of whole modified files, to stay under the
+/// command-line limit.
+const PATHS_PER_DIFF: usize = 200;
 
 const QUERY: &str = "query($o:String!,$r:String!,$n:Int!,$c:String){repository(owner:$o,name:$r){pullRequest(number:$n){baseRefOid headRefOid timelineItems(first:100,after:$c,itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT]){filteredCount pageInfo{hasNextPage endCursor} nodes{__typename ... on HeadRefForcePushedEvent{beforeCommit{oid}}}}}}}";
 
@@ -325,6 +328,14 @@ fn scan_into(
     let mb = git.merge_base(repo, &tl.base, &tl.head)?;
     let diff = git.diff(repo, &mb, &tl.head)?;
     report.absorb(scan_patch(&diff, policy, rules), "head");
+    let empty = git.empty_tree(repo)?;
+    // Every file the pull request modifies, whole as the head has it: code
+    // that joins a half already in the base is judged together (D-047).
+    let modified = git.modified_paths(repo, &mb, &tl.head)?;
+    for batch in modified.chunks(PATHS_PER_DIFF) {
+        let whole = git.diff_paths(repo, &empty, &tl.head, batch)?;
+        report.absorb(scan_patch(&whole, policy, rules), "file");
+    }
     let in_head: HashSet<Sha> = git
         .commits(
             repo,
@@ -352,7 +363,6 @@ fn scan_into(
         report.absorb(r, &prefix);
     }
     let all = git.commits(repo, &tips, std::slice::from_ref(&tl.base), MAX_COMMITS)?;
-    let empty = git.empty_tree(repo)?;
     for (commit, parent) in &all {
         let prefix = format!("commit/{commit}");
         let r = crate::scan_commit(git, repo, commit, parent.as_ref(), policy, rules, &empty)
@@ -689,6 +699,101 @@ mod tests {
                 .iter()
                 .any(|f| f.rule_id().as_str() == "D0-GIT-001"
                     && f.path().shown() == format!("version/{v1}")),
+            "{rep:?}"
+        );
+    }
+
+    #[test]
+    fn a_pull_request_that_completes_a_payload_already_in_the_base_blocks() {
+        // The base holds the decode, the pull request adds only the exec to
+        // the same file: the patch alone has half the payload, the file as
+        // the head has it has all of it (D-047).
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        g(r, &["init", "-q", "-b", "main", "."]);
+        g(r, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
+        std::fs::write(
+            r.join("b.py"),
+            format!("# {MARKER}\nimport base64\nx = base64.b64decode(B)\n"),
+        )
+        .unwrap();
+        std::fs::write(r.join("a.py"), "print(1)\n").unwrap();
+        g(r, &["add", "."]);
+        g(r, &["commit", "-qm", "base"]);
+        let base = Sha::new(&g(r, &["rev-parse", "HEAD"])).unwrap();
+        g(r, &["checkout", "-qb", "pr"]);
+        std::fs::write(
+            r.join("b.py"),
+            format!("# {MARKER}\nimport base64\nx = base64.b64decode(B)\nexec(x)\n"),
+        )
+        .unwrap();
+        g(r, &["commit", "-qam", "v1"]);
+        let head = Sha::new(&g(r, &["rev-parse", "HEAD"])).unwrap();
+        let tl = Timeline {
+            base,
+            head,
+            replaced: vec![],
+        };
+        let rep = run(r, &tl);
+        assert_eq!(rep.verdict(), Verdict::Block, "{rep:?}");
+        assert!(
+            rep.findings()
+                .iter()
+                .any(|f| f.verdict() == Verdict::Block && f.path().shown() == "file/b.py"),
+            "{rep:?}"
+        );
+        // Only the modified file is read whole: a.py is not in the report.
+        for f in rep.findings() {
+            assert!(!f.path().shown().contains("a.py"), "{rep:?}");
+            assert!(!f.path().shown().contains(MARKER));
+        }
+    }
+
+    #[test]
+    fn a_modified_file_whose_name_is_not_utf8_is_an_error() {
+        use std::os::unix::ffi::OsStrExt;
+        // The name goes into the index as bytes: APFS refuses it on disk.
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        g(r, &["init", "-q", "-b", "main", "."]);
+        g(r, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
+        let name = std::ffi::OsStr::from_bytes(b"b\xff.py");
+        let put = |text: &str| {
+            std::fs::write(r.join("blob"), text).unwrap();
+            let blob = g(r, &["hash-object", "-w", "blob"]);
+            // `--cacheinfo mode,sha,path` with the path as bytes.
+            let mut info = std::ffi::OsString::from(format!("100644,{blob},"));
+            info.push(name);
+            let out = std::process::Command::new("git")
+                .current_dir(r)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .args(["update-index", "--add", "--cacheinfo"])
+                .arg(info)
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+        };
+        put("print(1)\n");
+        g(r, &["commit", "-qm", "base"]);
+        let base = Sha::new(&g(r, &["rev-parse", "HEAD"])).unwrap();
+        g(r, &["checkout", "-qb", "pr"]);
+        put("print(2)\n");
+        g(r, &["commit", "-qm", "v1"]);
+        let head = Sha::new(&g(r, &["rev-parse", "HEAD"])).unwrap();
+        let tl = Timeline {
+            base,
+            head,
+            replaced: vec![],
+        };
+        let rep = run(r, &tl);
+        assert_eq!(rep.verdict(), Verdict::Error, "{rep:?}");
+        // The head patch already refuses the name; the whole-file pass
+        // refuses it on its own too, rather than reading a lossy copy.
+        assert!(
+            rep.errors()
+                .iter()
+                .any(|e| e.detail() == "a modified path is not UTF-8"),
             "{rep:?}"
         );
     }
