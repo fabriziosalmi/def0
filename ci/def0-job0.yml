@@ -2,7 +2,9 @@
 #
 # Copy to .github/workflows/def0.yml on the default branch and make the check
 # `def0 / scan` required on that branch. `pull_request_target` runs this file
-# as the base branch has it: a pull request cannot edit, drop or forge it.
+# as the default branch has it: a pull request cannot edit, drop or forge it.
+# `edited` runs it again when the pull request's base branch changes, so the
+# policy and the merge base are read from the base it will merge into (D-047).
 #
 # Nothing of the pull request is checked out: `def0 scan-pr` reads it through
 # the GitHub API and fetches its commits by SHA into a bare repository of its
@@ -14,7 +16,7 @@ name: def0
 
 on:
   pull_request_target:
-    types: [opened, synchronize, reopened, unlabeled]
+    types: [opened, synchronize, reopened, edited, unlabeled]
 
 permissions: {}
 
