@@ -35,7 +35,8 @@ Release binaries are static and built by GitHub Actions from a tag, with build p
 ```sh
 gh release download --repo fabriziosalmi/def0 --pattern 'def0-x86_64-unknown-linux-musl*'
 sha256sum -c def0-x86_64-unknown-linux-musl.sha256
-gh attestation verify def0-x86_64-unknown-linux-musl --repo fabriziosalmi/def0
+gh attestation verify def0-x86_64-unknown-linux-musl --repo fabriziosalmi/def0 \
+  --signer-workflow fabriziosalmi/def0/.github/workflows/release.yml
 install -m 0755 def0-x86_64-unknown-linux-musl ~/.local/bin/def0
 ```
 
