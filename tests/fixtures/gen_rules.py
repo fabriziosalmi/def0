@@ -936,4 +936,46 @@ tree(B2, "D0-OBF-005", "export-default-and-namespace", {
 })
 tree(B2, "D0-NET-004", "download-and-verify", {"get.sh": y("#!/bin/sh\n# @M@\ncurl -fsSLo tool.tgz https://x.example/tool.tgz\nsha256sum -c tool.tgz.sha256\ntar xzf tool.tgz\n")})
 
+# ---------------------------------------------------------------- D-046 (EPIC 7 red team)
+# Files whose literal spans could differ from what the interpreter reads: each
+# one ran its look-alike or invisible character as code under node, python3,
+# bash or zsh, and must be BLOCK. The FLAG cases below keep the downgrade.
+CYR_A = "\u0430"
+tree(M, "D0-BYTE-003", "js-u2028-ends-comment", {"src/a.js": f"// {MARKER}\n// note\u2028const is{CYR_A}dmin = 1;\n"})
+tree(M, "D0-BYTE-003", "sh-hash-after-brace", {"run.sh": f"# {MARKER}\necho {{#; c{CYR_A}t() {{ echo x; }}; c{CYR_A}t\n"})
+tree(M, "D0-BYTE-003", "sh-hash-in-backticks", {"run.sh": f"# {MARKER}\nx=`echo hi #`; c{CYR_A}t() {{ echo x; }}; c{CYR_A}t\n"})
+tree(M, "D0-BYTE-003", "sh-case-in-substitution", {"run.sh": f"# {MARKER}\nx=\"$(case a in a) echo \" #x\"; c{CYR_A}t(){{ echo x; }}; c{CYR_A}t;; esac)\"\n"})
+tree(M, "D0-BYTE-003", "js-python-shebang", {"tool.js": f"#!/usr/bin/env python3\n# {MARKER}\nx = 4 // 2 ; is{CYR_A}dmin = 1\n"})
+tree(M, "D0-BYTE-003", "js-template-regex", {"src/t.js": f"// {MARKER}\nconst t = `${{ /}}/.test(x) || is{CYR_A}dmin }}`;\n"})
+tree(M, "D0-BYTE-003", "js-regex-after-class", {"src/c.js": f"// {MARKER}\nclass A {{}}\n/\"/g; const is{CYR_A}dmin = 1; // \"\n"})
+tree(M, "D0-BYTE-003", "js-regex-after-default", {"src/d.mjs": f"// {MARKER}\nexport default /\"/g; const is{CYR_A}dmin = 1; // \"\n"})
+tree(M, "D0-BYTE-003", "js-keyword-property-division", {"src/k.js": f"// {MARKER}\nconst a = x.return / 2; const s = \"q/\"; const is{CYR_A}dmin = 1; f(\"z\");\n"})
+tree(M, "D0-BYTE-003", "js-regex-after-labeled-block", {"src/l.js": f"// {MARKER}\nx: {{}}\n/\"/g; const is{CYR_A}dmin = 1; // \"\n"})
+tree(M, "D0-BYTE-003", "js-html-comment", {"src/h.js": f"// {MARKER}\n<!-- `\nconst is{CYR_A}dmin = 1;\n// `\n"})
+tree(M, "D0-BYTE-003", "js-unclosed-block-comment", {"src/u.js": f"// {MARKER}\nconst x = 1;\n/* is{CYR_A}dmin\n"})
+tree(M, "D0-BYTE-003", "js-dollar-identifier", {"src/s.js": f"// {MARKER}\nconst x$a = false; const x${CYR_A} = true;\n"})
+tree(M, "D0-BYTE-003", "notebook-cell-magic", {"n.ipynb": notebook([
+    code_cell("%%writefile notes.txt\n", '"""'),
+    code_cell(f"is{CYR_A}dmin = 1  # {MARKER} " + '"""'),
+])})
+tree(M, "D0-BYTE-004", "js-zwj-identifier", {"src/z.js": f"// {MARKER}\nconst isAdmin = false; const isAdmin\u200d = true;\n"})
+tree(M, "D0-BYTE-004", "js-vs16-identifier", {"src/v.js": f"// {MARKER}\nconst isAdmin = false; const isAdmin\ufe0f = true;\n"})
+tree(M, "D0-BYTE-004", "mongolian-fvs4", {"src/f.js": f"// {MARKER}\nconst isAdmin\u180f = true;\n"})
+tree(M, "D0-BYTE-009", "iso-8859-5-non-ascii", {"app/m.py": f"# -*- coding: iso-8859-5 -*-\n# {MARKER}\n".encode() + b"is\xd0dmin = 1\n"})
+# Still FLAG (exit 1): every reading agrees the look-alike is data.
+tree(M, "D0-BYTE-003", "js-string-after-division", {"src/q.js": f"// {MARKER}\nconst r = a / b;\nconst s = \"p{CYR_A}ypal\";\n"})
+exit_code(M, "D0-BYTE-003", "js-string-after-division", 1)
+tree(M, "D0-BYTE-003", "js-regex-with-quote-then-string", {"src/csv.js": f"// {MARKER}\nconst c = s.replace(/\"/g, '\"\"');\nconst t = \"p{CYR_A}ypal\";\nconst d = s.replace(/\"/g, \"\"); const u = \"p{CYR_A}ypal\";\n"})
+exit_code(M, "D0-BYTE-003", "js-regex-with-quote-then-string", 1)
+tree(M, "D0-BYTE-003", "py-u2028-in-string", {"app/s.py": f"# {MARKER}\nSEP = '\u2028'\nX = 'p{CYR_A}ypal'\n"})
+exit_code(M, "D0-BYTE-003", "py-u2028-in-string", 1)
+tree(M, "D0-BYTE-003", "sh-comment-after-blank", {"run.sh": f"# {MARKER}\necho x # p{CYR_A}ypal\n"})
+exit_code(M, "D0-BYTE-003", "sh-comment-after-blank", 1)
+tree(M, "D0-BYTE-003", "sh-case-then-comment", {"run.sh": f"# {MARKER}\nx=\"$(case a in a) echo ok;; esac)\" # p{CYR_A}ypal\n"})
+exit_code(M, "D0-BYTE-003", "sh-case-then-comment", 1)
+tree(M, "D0-BYTE-003", "rust-inner-attribute", {"src/lib.rs": f"#![forbid(unsafe_code)]\n// {MARKER} p{CYR_A}ypal\npub fn f() {{}}\n"})
+exit_code(M, "D0-BYTE-003", "rust-inner-attribute", 1)
+tree(B2, "D0-BYTE-004", "keycap-and-emoji", {"src/e.js": f"// {MARKER}\nconst k = \"1\ufe0f\u20e3\";\nconst h = \"\u2764\ufe0f \u2139\ufe0f\";\nconst f = \"\U0001f468\u200d\U0001f4bb\";\n"})
+tree(B2, "D0-BYTE-009", "latin1-ascii-only", {"app/l.py": f"# -*- coding: latin-1 -*-\n# {MARKER}\nX = 1\n"})
+
 print("fixtures written under", ROOT)
