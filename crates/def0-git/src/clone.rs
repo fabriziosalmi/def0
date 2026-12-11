@@ -81,11 +81,19 @@ pub struct Target {
 impl Target {
     /// # Errors
     /// ERROR when `dir` exists (even as a broken symlink), has no final name,
-    /// or its parent is not a directory.
+    /// its name starts with `.`, or its parent is not a directory.
     pub fn new(dir: &Path) -> Result<Self, ScanError> {
         let Some(Component::Normal(name)) = dir.components().next_back() else {
             return Err(input_err("the target directory has no name"));
         };
+        // `.git`, `.claude`, `.vscode`...: the clone would configure the
+        // folder it lands in, through paths the scan judged as plain files
+        // (D-047).
+        if name.as_encoded_bytes().starts_with(b".") {
+            return Err(input_err(
+                "the target directory's name starts with `.`: it would configure the folder it is in",
+            ));
+        }
         let parent = match dir.parent() {
             Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
             _ => PathBuf::from("."),
