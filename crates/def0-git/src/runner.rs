@@ -442,6 +442,67 @@ impl Git {
         )
     }
 
+    /// The paths `b` modifies from `a` (not added or deleted; renames are
+    /// split, as in [`Self::diff`]). A path that is not UTF-8 is ERROR.
+    ///
+    /// # Errors
+    /// ERROR when git fails or a path is not UTF-8.
+    pub fn modified_paths(&self, repo: &Path, a: &Sha, b: &Sha) -> Result<Vec<String>, ScanError> {
+        let out = self.run(
+            repo,
+            &[
+                "diff",
+                "--name-only",
+                "-z",
+                "--no-renames",
+                "--no-relative",
+                "--diff-filter=M",
+                a.as_str(),
+                b.as_str(),
+                "--",
+            ],
+            TIMEOUT,
+            MAX_OUTPUT,
+        )?;
+        out.split(|&c| c == 0)
+            .filter(|p| !p.is_empty())
+            .map(|p| {
+                String::from_utf8(p.to_vec()).map_err(|_| git_err("a modified path is not UTF-8"))
+            })
+            .collect()
+    }
+
+    /// The diff from `a` to `b` limited to `paths`, read literally (no glob
+    /// or magic), in the shape of [`Self::diff`].
+    ///
+    /// # Errors
+    /// ERROR when git fails or the diff is above the diff limit.
+    pub fn diff_paths(
+        &self,
+        repo: &Path,
+        a: &Sha,
+        b: &Sha,
+        paths: &[String],
+    ) -> Result<Vec<u8>, ScanError> {
+        let mut args: Vec<&str> = vec![
+            "--literal-pathspecs",
+            "diff",
+            "--text",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--no-renames",
+            "--no-relative",
+            a.as_str(),
+            b.as_str(),
+            "--",
+        ];
+        args.extend(paths.iter().map(String::as_str));
+        self.run(repo, &args, TIMEOUT, MAX_OUTPUT)
+    }
+
     /// Lets `file://` remotes stand in for a forge, in tests. Debug builds
     /// and unit tests only: a release binary has no such switch.
     #[cfg(any(test, debug_assertions))]
