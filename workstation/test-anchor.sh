@@ -8,6 +8,9 @@ DEF0=${1:-$HOME/.cargo/bin/def0}
 case $DEF0 in /*) ;; *) DEF0=$PWD/$DEF0 ;; esac
 SCRIPT=${2:-$here/def0-anchor.sh}
 FIX=$here/../tests/fixtures/malicious/D0-BYTE-003/homoglyph-ident/tree
+# A second target, so a rewrite never repeats the original entries byte for
+# byte when it runs in the same second.
+FIX2=$here/../tests/fixtures/malicious/D0-BYTE-001/invalid-byte-no-extension/tree
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 fails=0
@@ -23,6 +26,7 @@ git -C "$W/clone" config user.name t
 git -C "$W/clone" config user.email t@t
 mkdir "$W/state"
 journal() { "$DEF0" scan "$FIX" --journal "$W/state/$1" >/dev/null 2>&1; }
+rewrite() { "$DEF0" scan "$FIX2" --journal "$W/state/$1" >/dev/null 2>&1; }
 journal a.jsonl
 journal a.jsonl
 journal b.jsonl
@@ -58,9 +62,9 @@ sed -i.x '$d' "$W/state/a.jsonl"
 expect 3 "a truncated tail"
 [ "$head_before" = "$(git -C "$W/remote.git" rev-parse main)" ] || { echo "FAIL  pushed after a failure"; fails=$((fails + 1)); }
 rm "$W/state/a.jsonl"
-journal a.jsonl
-journal a.jsonl
-journal a.jsonl
+rewrite a.jsonl
+rewrite a.jsonl
+rewrite a.jsonl
 expect 3 "a rewritten journal"
 : >"$W/clone/anchors.tsv"
 git -C "$W/clone" add anchors.tsv
@@ -72,6 +76,35 @@ mv "$W/state/b.jsonl" "$W/b.moved"
 expect 3 "a deleted journal"
 mv "$W/b.moved" "$W/state/b.jsonl"
 expect 0 "the deleted journal is back"
+
+# Rotation (SPEC 10, D-047): the old file keeps its heads under a new name.
+mv "$W/state/a.jsonl" "$W/state/a.rotated.jsonl"
+expect 0 "a rotated journal before its new file exists"
+journal a.jsonl
+expect 0 "a rotated journal and its new file"
+mv "$W/state/a.rotated.jsonl" "$W/a.rotated.moved"
+expect 3 "a rotated journal deleted"
+mv "$W/a.rotated.moved" "$W/state/a.rotated.jsonl"
+expect 0 "the rotated journal is back"
+# A journal that fails its check stays exit 3 when the push fails too.
+printf '#!/bin/sh\nexit 1\n' >"$W/remote.git/hooks/pre-receive"
+chmod +x "$W/remote.git/hooks/pre-receive"
+journal b.jsonl
+cp "$W/state/a.rotated.jsonl" "$W/rot.bak"
+sed -i.x '$d' "$W/state/a.rotated.jsonl"
+rm -f "$W/state/a.rotated.jsonl.x"
+expect 3 "a truncated journal and a refused push"
+cp "$W/rot.bak" "$W/state/a.rotated.jsonl"
+expect 1 "a refused push alone"
+rm "$W/remote.git/hooks/pre-receive"
+expect 0 "the push goes through again"
+cp "$W/state/b.jsonl" "$W/state/b c.jsonl"
+expect 3 "a journal with an unexpected name"
+rm "$W/state/b c.jsonl"
+# Only a rotation of the same journal vouches for its heads. Last: the run
+# anchors c.rotated.jsonl, which is then missing for every later run.
+mv "$W/state/a.rotated.jsonl" "$W/state/c.rotated.jsonl"
+expect 3 "a rotated journal renamed into another journal's family"
 
 if [ "$fails" -eq 0 ]; then echo "all passed"; else echo "$fails failed"; fi
 [ "$fails" -eq 0 ]

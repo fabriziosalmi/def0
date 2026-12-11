@@ -32,8 +32,15 @@ gclone() {
         dir=${dir##*/}
         dir=${dir%.git}
     fi
-    if [[ -z $dir || $dir == . || $dir == .. ]]; then
-        print -u2 "gclone: cannot name a folder from that URL; give DIR"
+    # The folder's own name, as def0 safe-clone judges it: `./repo` is fine.
+    local name=$dir
+    while [[ $name == */ ]]; do name=${name%/}; done
+    name=${name##*/}
+    if [[ -z $name || $name == .* ]]; then
+        # A name such as `.git`, `.claude` or `.vscode` would make the clone
+        # configure the folder it lands in (D-047); def0 safe-clone refuses
+        # it too.
+        print -u2 "gclone: the folder name is empty or starts with '.'; give another DIR"
         return 2
     fi
     "$DEF0_BIN" safe-clone "${opts[@]}" --journal "$DEF0_SHELL_JOURNAL" -- "$url" "$dir"
