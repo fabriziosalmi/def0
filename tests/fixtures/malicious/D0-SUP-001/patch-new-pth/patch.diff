@@ -1,0 +1,8 @@
+diff --git a/site-packages/x.pth b/site-packages/x.pth
+new file mode 100644
+index 0000000..5d2c1e7
+--- /dev/null
++++ b/site-packages/x.pth
+@@ -0,0 +1,2 @@
++# DEF0CANARY7Q
++import x; x.run()

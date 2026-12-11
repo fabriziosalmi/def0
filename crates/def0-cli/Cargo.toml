@@ -1,0 +1,29 @@
+[package]
+name = "def0-cli"
+description = "def0: deterministic, fail-closed supply-chain gate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository = "https://github.com/fabriziosalmi/def0"
+publish = false
+
+[[bin]]
+name = "def0"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+def0-core = { version = "0.1.0", path = "../def0-core" }
+def0-git = { version = "0.1.0", path = "../def0-git" }
+def0-hooks = { version = "0.1.0", path = "../def0-hooks" }
+def0-mcp = { version = "0.1.0", path = "../def0-mcp" }
+def0-rules = { version = "0.1.0", path = "../def0-rules" }
+serde_json = "1.0.157"
+
+[dev-dependencies]
+regex = "1.13.2"
+tempfile = "3.27.0"

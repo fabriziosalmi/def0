@@ -1,0 +1,5 @@
+# DEF0CANARY7Q
+
+a@^1.0.0:
+  version "1.0.0"
+  resolved "https://cdn.x.example/a-1.0.0.tgz#abc"

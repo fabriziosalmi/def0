@@ -1,0 +1,6 @@
+{
+  // DEF0CANARY7Q
+  "editor.fontSize": 14,
+  "files.exclude": {"target": true},
+  "python.analysis.extraPaths": ["src"],
+}

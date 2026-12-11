@@ -1,0 +1,10 @@
+# DEF0CANARY7Q
+on: issues
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        t: ["${{ github.event.issue.title }}"]
+    steps:
+      - run: echo ${{ matrix.t }}

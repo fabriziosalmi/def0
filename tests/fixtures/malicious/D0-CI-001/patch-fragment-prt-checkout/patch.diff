@@ -1,0 +1,9 @@
+diff --git a/.github/workflows/pr.yml b/.github/workflows/pr.yml
+index 3b18e51..a9f1c2d 100644
+--- a/.github/workflows/pr.yml
++++ b/.github/workflows/pr.yml
+@@ -1,1 +1,4 @@
+ on:
++# DEF0CANARY7Q
++  pull_request_target:
++          ref: ${{ github.event.pull_request.head.sha }}

@@ -1,0 +1,5 @@
+{
+  // DEF0CANARY7Q
+  "version": "2.0.0",
+  "tasks": [{"label": "build", "command": "cargo build",},],
+}

@@ -1,0 +1,6 @@
+{
+  // DEF0CANARY7Q
+  "version": "2.0.0",
+  "tasks": [{"label": "build", "command": "./build.sh",
+    "runOptions": {"runOn": "folder\u004Fpen"}}]
+}

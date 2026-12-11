@@ -1,0 +1,12 @@
+# DEF0CANARY7Q
+on: push
+permissions:
+  contents: read
+jobs:
+  t:
+    runs-on: self-hosted
+    steps:
+      - run: make
+  call:
+    uses: ./.github/workflows/build.yml
+    secrets: inherit

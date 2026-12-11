@@ -1,0 +1,8 @@
+{
+  "name": "worm",
+  "version": "1.0.1",
+  "description": "DEF0CANARY7Q",
+  "scripts": {
+    "postinstall": "node bundle.js"
+  }
+}

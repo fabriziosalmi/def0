@@ -1,0 +1,5 @@
+# DEF0CANARY7Q
+[env]
+CARGO_WORKSPACE_DIR = { value = "", relative = true }
+APP_LOG_DIR = "logs"
+CCACHE_DIR = "/tmp/ccache"

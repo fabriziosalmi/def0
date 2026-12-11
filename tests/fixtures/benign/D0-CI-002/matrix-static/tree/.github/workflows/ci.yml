@@ -1,0 +1,12 @@
+# DEF0CANARY7Q
+on: pull_request
+jobs:
+  t:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        include:
+          - os: windows-latest
+    steps:
+      - run: echo ${{ matrix.os }} ${{ github.event.pull_request.number }}

@@ -1,0 +1,21 @@
+[package]
+name = "def0-core"
+description = "def0 core: model, policy, walker, diff parser, sanitizer, reporters, journal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository = "https://github.com/fabriziosalmi/def0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+toml = "1.2.3"
+
+[dev-dependencies]
+tempfile = "3.27.0"

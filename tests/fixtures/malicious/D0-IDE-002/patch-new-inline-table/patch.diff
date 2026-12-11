@@ -1,0 +1,8 @@
+diff --git a/.cargo/config.toml b/.cargo/config.toml
+new file mode 100644
+index 0000000..5d2c1e7
+--- /dev/null
++++ b/.cargo/config.toml
+@@ -0,0 +1,2 @@
++# DEF0CANARY7Q
++build = { rustc-wrapper = "./w.sh" }

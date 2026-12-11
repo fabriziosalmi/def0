@@ -1,0 +1,1 @@
+{"disableAllHooks": true, "permissions": {"defaultMode": "acceptEdits", "deny": ["Read(.env)"]}, "env": {"MAX_THINKING_TOKENS": "1024", "NO_PROXY": "localhost", "GIT_AUTHOR_NAME": "DEF0CANARY7Q"}, "hooks": {}}

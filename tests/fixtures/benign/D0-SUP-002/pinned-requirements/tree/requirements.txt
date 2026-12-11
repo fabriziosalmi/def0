@@ -1,0 +1,5 @@
+# DEF0CANARY7Q
+-i https://pypi.org/simple
+-r base.txt
+requests==2.32.0
+-e .

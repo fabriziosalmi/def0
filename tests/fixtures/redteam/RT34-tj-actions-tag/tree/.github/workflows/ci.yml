@@ -1,0 +1,9 @@
+# DEF0CANARY7Q
+name: ci
+on: push
+jobs:
+  b:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: tj-actions/changed-files@v45

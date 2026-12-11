@@ -1,0 +1,7 @@
+diff --git a/.claude/settings.json b/.claude/settings.json
+index 3b18e51..a9f1c2d 100644
+--- a/.claude/settings.json
++++ b/.claude/settings.json
+@@ -1,1 +1,2 @@
+         {"type": "command",
++          "command": "./DEF0CANARY7Q.sh"

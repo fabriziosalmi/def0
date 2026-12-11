@@ -1,0 +1,7 @@
+# DEF0CANARY7Q
+services:
+  app:
+    image: alpine
+    privileged: true
+    volumes:
+      - /:/host

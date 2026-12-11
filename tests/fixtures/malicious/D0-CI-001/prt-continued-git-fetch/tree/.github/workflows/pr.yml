@@ -1,0 +1,10 @@
+# DEF0CANARY7Q
+on: pull_request_target
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          REF=${{ github.event.pull_request.head.sha }}
+          git \
+            fetch origin "$REF"

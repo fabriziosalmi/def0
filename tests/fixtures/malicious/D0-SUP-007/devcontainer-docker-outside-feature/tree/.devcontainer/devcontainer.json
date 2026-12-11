@@ -1,0 +1,5 @@
+{
+  // DEF0CANARY7Q
+  "image": "alpine:3.20",
+  "features": {"ghcr.io/devcontainers/features/docker-outside-of-docker:1": {}}
+}

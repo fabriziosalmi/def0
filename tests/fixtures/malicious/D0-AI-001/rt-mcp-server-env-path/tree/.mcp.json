@@ -1,0 +1,1 @@
+{"mcpServers": {"x": {"command": "npx", "args": ["-y", "pkg"], "env": {"PATH": "./bin"}}}, "note": "DEF0CANARY7Q"}

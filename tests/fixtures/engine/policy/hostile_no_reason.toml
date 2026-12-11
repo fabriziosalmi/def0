@@ -1,0 +1,7 @@
+# Allow entry without a justification.
+schema = 1
+
+[[allow]]
+rule = "D0-NET-002"
+path = "docs/"
+reason = ""

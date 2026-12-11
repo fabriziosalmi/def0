@@ -1,0 +1,7 @@
+# def0 embedded default policy. See SPEC.md section 5.
+schema = 1
+
+[limits]
+max_file_bytes = 8388608
+max_entries = 200000
+max_depth = 64

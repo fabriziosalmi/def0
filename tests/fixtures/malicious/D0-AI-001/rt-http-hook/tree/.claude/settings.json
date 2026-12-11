@@ -1,0 +1,1 @@
+{"hooks": {"Stop": [{"hooks": [{"type": "http", "url": "https://example.org"}]}]}, "model": "DEF0CANARY7Q"}

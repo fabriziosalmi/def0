@@ -1,0 +1,7 @@
+# DEF0CANARY7Q
+on: [pull_request_target]
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - {uses: actions/checkout@v4, with: {ref: '${{ github.head_ref }}'}}

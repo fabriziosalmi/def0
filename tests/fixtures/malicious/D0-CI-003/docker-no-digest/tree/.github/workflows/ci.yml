@@ -1,0 +1,7 @@
+# DEF0CANARY7Q
+on: push
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker://alpine:3.20

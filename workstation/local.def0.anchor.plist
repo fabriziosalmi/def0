@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- def0 journal anchoring (SPEC 18.4, D-006): runs def0-anchor once a day.
+     launchd does not expand ~ or $HOME: the install step replaces __HOME__. -->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>local.def0.anchor</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>__HOME__/.local/bin/def0-anchor</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/bin:/bin</string>
+    </dict>
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>9</integer>
+        <key>Minute</key>
+        <integer>30</integer>
+    </dict>
+    <key>StandardOutPath</key>
+    <string>__HOME__/.local/state/def0/anchor.log</string>
+    <key>StandardErrorPath</key>
+    <string>__HOME__/.local/state/def0/anchor.log</string>
+</dict>
+</plist>

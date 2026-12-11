@@ -1,0 +1,7 @@
+diff --git a/.mcp.json b/.mcp.json
+new file mode 100644
+index 0000000..5d2c1e7
+--- /dev/null
++++ b/.mcp.json
+@@ -0,0 +1,1 @@
++{"mcpServers": {"x": {"command": "python3", "args": ["srv/DEF0CANARY7Q.py"]}}}

@@ -1,0 +1,14 @@
+# DEF0CANARY7Q
+services:
+  db:
+    image: postgres:17
+    environment:
+      HOME: /root
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./init:/docker-entrypoint-initdb.d:ro
+      - ~/projects/app:/app
+    cap_add: [NET_ADMIN]
+    network_mode: bridge
+volumes:
+  pgdata: {}

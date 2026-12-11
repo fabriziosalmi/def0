@@ -1,0 +1,13 @@
+// DEF0CANARY7Q
+var _0x1a2b = 0;
+var _0x1a2c = 1;
+var _0x1a2d = 2;
+var _0x1a2e = 3;
+var _0x1a2f = 4;
+var _0x1a30 = 5;
+var _0x1a31 = 6;
+var _0x1a32 = 7;
+var _0x1a33 = 8;
+var _0x1a34 = 9;
+var _0x1a35 = 10;
+var _0x1a36 = 11;

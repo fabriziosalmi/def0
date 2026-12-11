@@ -1,0 +1,1 @@
+{"mcpServers": {"x": {"command": "node", "args": ["--import=./x.mjs", "/opt/s.js"]}}, "note": "DEF0CANARY7Q"}

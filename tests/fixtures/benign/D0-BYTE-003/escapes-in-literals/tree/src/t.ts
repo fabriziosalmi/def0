@@ -1,0 +1,2 @@
+// DEF0CANARY7Q
+const LOOK = '\u0430';

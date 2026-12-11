@@ -1,0 +1,171 @@
+# def0 Job 0 (SPEC 18.2, D-005, D-042).
+#
+# Copy to .github/workflows/def0.yml on the default branch and make the check
+# `def0 / scan` required on that branch. `pull_request_target` runs this file
+# as the base branch has it: a pull request cannot edit, drop or forge it.
+#
+# Nothing of the pull request is checked out: `def0 scan-pr` reads it through
+# the GitHub API and fetches its commits by SHA into a bare repository of its
+# own (SPEC 16), and def0 never executes what it reads. The only programs that
+# run are jq, gh and the def0 binary pinned below by SHA-256. No secret is
+# referenced. The scan job's token can only read; the quarantine job, which
+# can write labels and comments, reads nothing of the pull request.
+name: def0
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, unlabeled]
+
+permissions: {}
+
+env:
+  DEF0_REPO: fabriziosalmi/def0          # where the release lives
+  DEF0_VERSION: v0.0.0                   # release tag
+  DEF0_SHA256: "0000000000000000000000000000000000000000000000000000000000000000"
+  DEF0_PROFILE: strict                   # strict: FLAG fails the check; standard: FLAG passes with a warning
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read                     # the commits, the base policy and the release
+      pull-requests: read                # the pull request and its force-push timeline
+    outputs:
+      verdict: ${{ steps.scan.outputs.verdict }}
+    steps:
+      # The quarantine is sticky: a new commit does not clear it, only a
+      # maintainer removing the label (which runs this workflow again).
+      - name: Refuse a quarantined pull request
+        env:
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          printf '%s' "$LABELS" | jq -e 'type == "array"' >/dev/null || { echo "::error::def0: cannot read the labels"; exit 3; }
+          if printf '%s' "$LABELS" | jq -e 'any(.[]; . == "security:quarantine")' >/dev/null; then
+            echo "::error::def0: this pull request is under security:quarantine. A maintainer must audit it and remove the label."
+            exit 3
+          fi
+
+      # The policy only from the base commit, by SHA (D0-IDE-004), through the
+      # API: no checkout. A missing file means the default policy; any other
+      # failure is ERROR.
+      - name: Read the policy from the base commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/def0"
+          set +e
+          gh api -H "Accept: application/vnd.github.raw" \
+            "repos/${GITHUB_REPOSITORY}/contents/.def0.toml?ref=${BASE_SHA}" > "$RUNNER_TEMP/def0/policy.toml" 2> "$RUNNER_TEMP/def0/policy.err"
+          RC=$?
+          set -e
+          if [ "$RC" -eq 0 ]; then
+            echo "POLICY_FILE=$RUNNER_TEMP/def0/policy.toml" >> "$GITHUB_ENV"
+          elif grep -q "HTTP 404" "$RUNNER_TEMP/def0/policy.err"; then
+            echo "POLICY_FILE=" >> "$GITHUB_ENV"
+          else
+            echo "::error::def0: cannot read the base policy"
+            exit 3
+          fi
+
+      - name: Download def0 and check its SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$DEF0_VERSION" --repo "$DEF0_REPO" \
+            --pattern def0-x86_64-unknown-linux-musl --dir "$RUNNER_TEMP/def0" --clobber
+          echo "${DEF0_SHA256}  $RUNNER_TEMP/def0/def0-x86_64-unknown-linux-musl" | sha256sum -c -
+          install -m 0755 "$RUNNER_TEMP/def0/def0-x86_64-unknown-linux-musl" "$RUNNER_TEMP/def0/def0"
+
+      # Fail-closed: any exit code outside 0..3, a missing verdict file, or one
+      # that disagrees with the exit code is ERROR.
+      # Every version of the pull request: the diff, each commit, and each head
+      # a force-push replaced (SPEC 16).
+      - name: Scan the pull request
+        id: scan
+        timeout-minutes: 8
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUM: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set +e
+          V="$RUNNER_TEMP/def0/verdict.json"
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/def0/def0" scan-pr "$GITHUB_REPOSITORY" "$PR_NUM" \
+            ${POLICY_FILE:+--policy "$POLICY_FILE"} \
+            --format text --verdict-out "$V" --pr-number "$PR_NUM" --head-sha "$HEAD_SHA"
+          RC=$?
+          case "$RC" in 0) WANT=CLEAN ;; 1) WANT=FLAG ;; 2) WANT=BLOCK ;; *) RC=3; WANT=ERROR ;; esac
+          if ! jq -e --arg v "$WANT" --arg h "$HEAD_SHA" '.schema == 1 and .verdict == $v and .head_sha == $h' "$V" >/dev/null 2>&1; then
+            RC=3
+            printf '{"schema":1,"pr_number":%d,"head_sha":"%s","verdict":"ERROR","rule_ids":["D0-ERR-000"]}\n' "$PR_NUM" "$HEAD_SHA" > "$V"
+          fi
+          echo "verdict=$(jq -c . "$V")" >> "$GITHUB_OUTPUT"
+          case "$RC" in
+            0) exit 0 ;;
+            1) if [ "$DEF0_PROFILE" = standard ]; then echo "::warning::def0 flagged this pull request for review."; exit 0; fi
+               echo "::error::def0 flagged this pull request (profile ${DEF0_PROFILE})."; exit 1 ;;
+            *) echo "::error::def0 verdict exit ${RC}: this pull request is not merged until a maintainer audits it."; exit "$RC" ;;
+          esac
+
+  # Labels a pull request whose scan was BLOCK or ERROR, or did not finish
+  # (failed, timed out, cancelled). It reads only the scan job's output,
+  # produced by this workflow's own steps: there is no artifact to forge.
+  quarantine:
+    needs: scan
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+      issues: write
+    steps:
+      - name: Apply the sticky quarantine
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          RESULT: ${{ needs.scan.result }}
+          VERDICT: ${{ needs.scan.outputs.verdict }}
+        with:
+          script: |
+            const LABEL = 'security:quarantine';
+            const { owner, repo } = context.repo;
+            const pr = context.payload.pull_request;
+            const result = process.env.RESULT;
+            let v = null;
+            try { v = JSON.parse(process.env.VERDICT || 'null'); } catch (_) { v = null; }
+            const valid = v && v.schema === 1 && ['CLEAN', 'FLAG', 'BLOCK', 'ERROR'].includes(v.verdict) &&
+              v.head_sha === pr.head.sha && Array.isArray(v.rule_ids) && v.rule_ids.length <= 64 &&
+              v.rule_ids.every(r => typeof r === 'string' && /^D0-[A-Z0-9-]{3,16}$/.test(r));
+            // A scan that was refused because the label is already there ends as failure: nothing to add.
+            if (pr.labels.some(l => l.name === LABEL)) return;
+            // An ERROR (not a BLOCK) for a head that is no longer the pull request's head is left to
+            // the run of the newer head, which judges every commit and every replaced head again.
+            const { data: now } = await github.rest.pulls.get({ owner, repo, pull_number: pr.number });
+            const moved = now.head.sha !== pr.head.sha;
+            let verdict;
+            if (!valid) verdict = 'ERROR';
+            else verdict = v.verdict;
+            if (result === 'success' && (verdict === 'CLEAN' || verdict === 'FLAG')) return;
+            if (result !== 'success' && valid && verdict === 'FLAG') return;   // strict FLAG fails the check, no quarantine
+            if (verdict !== 'BLOCK') verdict = 'ERROR';
+            if (verdict === 'ERROR' && moved) return;
+            const rules = valid ? v.rule_ids : ['D0-ERR-000'];
+            try {
+              await github.rest.issues.createLabel({ owner, repo, name: LABEL, color: 'b60205',
+                description: 'Hard-locked by def0. Manual maintainer audit required.' });
+            } catch (e) {
+              if (e.status !== 422) throw e;   // 422: the label exists
+            }
+            await github.rest.issues.addLabels({ owner, repo, issue_number: pr.number, labels: [LABEL] });
+            const run = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            await github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body: [
+              `### def0 sticky quarantine (${verdict})`,
+              `- **Commit:** \`${pr.head.sha}\``,
+              `- **Rules:** ${rules.map(r => '`' + r + '`').join(', ')}`,
+              `- **Scan job:** ${result}`,
+              `- **Run:** ${run}`,
+              ``,
+              `> New commits do not clear this quarantine. A maintainer audits the pull request (\`def0 scan-pr ${owner}/${repo} ${pr.number}\`) and then removes \`${LABEL}\`, which runs the scan again.`
+            ].join('\n') });

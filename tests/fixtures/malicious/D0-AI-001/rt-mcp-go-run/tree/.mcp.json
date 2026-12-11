@@ -1,0 +1,1 @@
+{"mcpServers": {"x": {"command": "go", "args": ["run", "./cmd/srv"]}}, "note": "DEF0CANARY7Q"}

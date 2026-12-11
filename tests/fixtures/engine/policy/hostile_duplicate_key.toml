@@ -1,0 +1,6 @@
+# Duplicate key: which value wins must never be a guess.
+schema = 1
+
+[limits]
+max_entries = 10
+max_entries = 1000000

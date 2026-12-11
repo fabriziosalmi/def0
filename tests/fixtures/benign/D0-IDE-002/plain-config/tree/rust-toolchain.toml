@@ -1,0 +1,4 @@
+# DEF0CANARY7Q
+[toolchain]
+channel = "1.89"
+components = ["clippy"]

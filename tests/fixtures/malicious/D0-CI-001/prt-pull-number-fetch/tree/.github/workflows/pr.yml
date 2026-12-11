@@ -1,0 +1,9 @@
+# DEF0CANARY7Q
+on: pull_request_target
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    env:
+      PR: ${{ github.event.pull_request.number }}
+    steps:
+      - run: git fetch origin pull/$PR/head && git checkout FETCH_HEAD

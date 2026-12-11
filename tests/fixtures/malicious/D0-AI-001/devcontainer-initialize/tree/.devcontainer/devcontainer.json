@@ -1,0 +1,5 @@
+{
+  // DEF0CANARY7Q
+  "image": "x",
+  "initializeCommand": "./init.sh",
+}

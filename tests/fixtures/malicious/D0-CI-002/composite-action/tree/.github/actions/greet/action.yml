@@ -1,0 +1,7 @@
+# DEF0CANARY7Q
+name: greet
+runs:
+  using: composite
+  steps:
+    - run: echo "${{ github.event.pull_request.head.ref }}"
+      shell: bash

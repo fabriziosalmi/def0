@@ -1,0 +1,6 @@
+{
+  // DEF0CANARY7Q
+  "image": "alpine:3.20",
+  "runArgs": ["--init", "--network=bridge"],
+  "mounts": ["source=${localWorkspaceFolder}/.cache,target=/cache,type=bind"]
+}

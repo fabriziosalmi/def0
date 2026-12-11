@@ -1,0 +1,7 @@
+# DEF0CANARY7Q
+on: pull_request_target
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - run: git clone ${{ github.event.pull_request.head.repo.clone_url }} pr && make -C pr

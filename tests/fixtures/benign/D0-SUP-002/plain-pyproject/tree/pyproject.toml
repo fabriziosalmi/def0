@@ -1,0 +1,4 @@
+# DEF0CANARY7Q
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

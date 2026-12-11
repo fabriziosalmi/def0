@@ -1,0 +1,11 @@
+schema = 1
+
+[limits]
+max_file_bytes = 1048576
+max_entries = 1000
+max_depth = 16
+
+[[allow]]
+rule = "D0-NET-002"
+path = "docs/"
+reason = "Documented webhook examples, reviewed"

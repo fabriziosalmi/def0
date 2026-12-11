@@ -1,0 +1,7 @@
+# DEF0CANARY7Q
+on: pull_request_target
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - run: git fetch origin main && gh pr comment ${{ github.event.number }} --body ok

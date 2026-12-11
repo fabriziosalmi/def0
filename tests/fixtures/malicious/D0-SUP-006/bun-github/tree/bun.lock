@@ -1,0 +1,7 @@
+{
+  // DEF0CANARY7Q
+  "lockfileVersion": 1,
+  "packages": {
+    "lib": ["lib@github:someone/lib#abc123", {}, "someone-lib-abc123"],
+  }
+}

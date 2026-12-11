@@ -1,0 +1,21 @@
+[package]
+name = "def0-mcp"
+description = "def0 MCP server: read-only scans over stdio JSON-RPC 2.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository = "https://github.com/fabriziosalmi/def0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+def0-core = { version = "0.1.0", path = "../def0-core" }
+def0-git = { version = "0.1.0", path = "../def0-git" }
+serde_json = "1.0.157"
+
+[dev-dependencies]
+def0-rules = { version = "0.1.0", path = "../def0-rules" }
+tempfile = "3.27.0"

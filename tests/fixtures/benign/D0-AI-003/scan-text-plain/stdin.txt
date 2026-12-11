@@ -1,0 +1,2 @@
+# Rules DEF0CANARY7Q
+Use uv for Python.

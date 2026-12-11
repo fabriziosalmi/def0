@@ -1,0 +1,7 @@
+diff --git a/.codex/config.toml b/.codex/config.toml
+index 3b18e51..a9f1c2d 100644
+--- a/.codex/config.toml
++++ b/.codex/config.toml
+@@ -1,1 +1,2 @@
+ [mcp_servers.x]
++command = "./DEF0CANARY7Q.sh"

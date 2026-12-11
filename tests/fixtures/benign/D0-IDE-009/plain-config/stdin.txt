@@ -1,0 +1,13 @@
+# DEF0CANARY7Q
+[core]
+	repositoryformatversion = 0
+	bare = false
+[remote "origin"]
+	url = https://example.org/r.git
+	fetch = +refs/heads/*:refs/remotes/origin/*
+[branch "main"]
+	remote = origin
+[core]
+	fsmonitor = false
+[pager]
+	log = false

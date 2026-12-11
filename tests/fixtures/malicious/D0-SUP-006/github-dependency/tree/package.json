@@ -1,0 +1,8 @@
+{
+  "name": "demo",
+  "version": "1.0.0",
+  "description": "DEF0CANARY7Q",
+  "dependencies": {
+    "lib": "github:someone/lib"
+  }
+}

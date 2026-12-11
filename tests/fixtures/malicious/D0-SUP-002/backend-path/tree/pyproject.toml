@@ -1,0 +1,5 @@
+# DEF0CANARY7Q
+[build-system]
+requires = []
+build-backend = "backend"
+backend-path = ["_build"]

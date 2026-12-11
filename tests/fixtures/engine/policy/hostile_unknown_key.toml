@@ -1,0 +1,6 @@
+# A PR tries to switch off symlink checks with a key the parser does not know.
+schema = 1
+
+[limits]
+max_depth = 16
+follow_symlinks = true

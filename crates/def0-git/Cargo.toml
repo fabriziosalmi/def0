@@ -1,0 +1,21 @@
+[package]
+name = "def0-git"
+description = "def0 git and GitHub: safe git runner, scan-diff, scan-history, scan-pr, audit-fleet"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository = "https://github.com/fabriziosalmi/def0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+def0-core = { version = "0.1.0", path = "../def0-core" }
+serde_json = "1.0.157"
+tempfile = "3.27.0"
+ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }
+
+[dev-dependencies]
+def0-rules = { version = "0.1.0", path = "../def0-rules" }

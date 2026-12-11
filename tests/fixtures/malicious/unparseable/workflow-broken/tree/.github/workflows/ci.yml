@@ -1,0 +1,4 @@
+# DEF0CANARY7Q
+on: push
+jobs:
+  t: {runs-on: ubuntu-latest

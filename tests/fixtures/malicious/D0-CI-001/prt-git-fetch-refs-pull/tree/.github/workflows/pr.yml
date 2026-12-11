@@ -1,0 +1,13 @@
+# DEF0CANARY7Q
+on:
+  pull_request_target:
+    types: [opened]
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          git fetch origin "refs/pull/$NUM/head"
+          git checkout FETCH_HEAD
+        env:
+          NUM: ${{ github.event.number }}

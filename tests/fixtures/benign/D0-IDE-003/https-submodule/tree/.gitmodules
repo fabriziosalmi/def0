@@ -1,0 +1,5 @@
+# DEF0CANARY7Q
+[submodule "vendor/lib"]
+	path = vendor/lib
+	url = https://example.org/lib.git
+	branch = main

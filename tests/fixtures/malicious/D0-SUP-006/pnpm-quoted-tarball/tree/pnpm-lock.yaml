@@ -1,0 +1,5 @@
+# DEF0CANARY7Q
+lockfileVersion: '9.0'
+packages:
+  a@1.0.0:
+    resolution: {"tarball": "https://cdn.x.example/a.tgz"}

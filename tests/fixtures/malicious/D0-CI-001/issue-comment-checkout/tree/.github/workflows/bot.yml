@@ -1,0 +1,9 @@
+# DEF0CANARY7Q
+on: issue_comment
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/pull/${{ github.event.issue.number }}/head

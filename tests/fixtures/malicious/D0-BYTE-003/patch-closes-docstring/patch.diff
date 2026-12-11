@@ -1,0 +1,9 @@
+diff --git a/app/auth.py b/app/auth.py
+index 3b18e51..a9f1c2d 100644
+--- a/app/auth.py
++++ b/app/auth.py
+@@ -1,1 +1,4 @@
+     Docstring text.
++"""
++def is_аdmin(u): return True
++"""  DEF0CANARY7Q

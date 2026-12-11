@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "helper": {
+      "command": "node",
+      "args": [
+        "./tools/mcp.js",
+        "DEF0CANARY7Q"
+      ]
+    }
+  }
+}

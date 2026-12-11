@@ -1,0 +1,7 @@
+# DEF0CANARY7Q
+x-base: &base
+  privileged: true
+services:
+  app:
+    <<: *base
+    image: alpine:3.20

@@ -1,0 +1,7 @@
+diff --git a/tools/helper b/tools/helper
+index 3b18e51..a9f1c2d 100644
+--- a/tools/helper
++++ b/tools/helper
+@@ -1,1 +1,1 @@
+-#!/bin/sh
++ELF DEF0CANARY7Q

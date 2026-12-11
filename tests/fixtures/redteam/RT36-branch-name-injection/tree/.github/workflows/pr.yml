@@ -1,0 +1,8 @@
+# DEF0CANARY7Q
+name: pr
+on: pull_request_target
+jobs:
+  b:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "building ${{ github.head_ref }}"

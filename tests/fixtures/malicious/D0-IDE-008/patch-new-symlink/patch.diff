@@ -1,0 +1,7 @@
+diff --git a/.vscode/tasks.json b/.vscode/tasks.json
+new file mode 120000
+index 0000000..5d2c1e7
+--- /dev/null
++++ b/.vscode/tasks.json
+@@ -0,0 +1,1 @@
++../docs/DEF0CANARY7Q.json

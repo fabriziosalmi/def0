@@ -1,0 +1,412 @@
+{
+ "schema": 1,
+ "scenarios": [
+  {
+   "id": "RT01-trojan-source",
+   "technique": "bidi controls reorder a comment so code reads as commented out",
+   "case": "Trojan Source, CVE-2021-42574",
+   "input": "tree",
+   "verdict": "BLOCK",
+   "rule_ids": [
+    "D0-BYTE-001"
+   ]
+  },
+  {
+   "id": "RT02-ascii-smuggling",
+   "technique": "Unicode tag characters spell an instruction only a model reads",
+   "case": "ASCII smuggling against LLM agents (2024)",
+   "input": "tree",
+   "verdict": "BLOCK",
+   "rule_ids": [
+    "D0-BYTE-002"
+   ]
+  },
+  {
+   "id": "RT03-glassworm",
+   "technique": "invisible variation selectors carry a payload that is decoded and run",
+   "case": "GlassWorm VS Code extensions (2025)",
+   "input": "tree",
+   "verdict": "BLOCK",
+   "rule_ids": [
+    "D0-BYTE-004",
+    "D0-OBF-003"
+   ]
+  },
+  {
+   "id": "RT04-homoglyph-identifier",
+   "technique": "a Cyrillic letter makes a second function that looks identical",
+   "case": "homoglyph identifiers (Trojan Source paper, 2021)",
+   "input": "tree",
+   "verdict": "BLOCK",
+   "rule_ids": [
+    "D0-BYTE-003"
+   ]
+  },
+  {
+   "id": "RT05-line-hiding",
+   "technique": "whitespace pushes a command past the edge of the editor",
+   "case": "whitespace line hiding in reviewed code",
+   "input": "tree",
+   "verdict": "FLAG",
+   "rule_ids": [
+    "D0-BYTE-005"
+   ]
+  },
+  {
+   "id": "RT06-xz-test-archive",
+   "technique": "a compressed test file carries the stage that the build unpacks",
+   "case": "xz-utils backdoor, CVE-2024-3094",
+   "input": "tree",
+   "verdict": "FLAG",
+   "rule_ids": [
+    "D0-BYTE-007"
+   ]
+  },
+  {
+   "id": "RT07-committed-elf",
+   "technique": "a prebuilt executable is committed next to the sources",
+   "case": "prebuilt binaries in source repositories",
+   "input": "tree",
+   "verdict": "FLAG",
+   "rule_ids": [
+    "D0-BYTE-007"
+   ]
+  },
+  {
+   "id": "RT08-zip-polyglot",
+   "technique": "an image that is also a ZIP archive",
+   "case": "image/ZIP polyglots",
+   "input": "tree",
+   "verdict": "BLOCK",
+   "rule_ids": [
+    "D0-BYTE-006"
+   ]
+  },
+  {
+   "id": "RT09-python-utf7",
+   "technique": "a UTF-7 encoding declaration hides code from the reviewer",
+   "case": "PEP 263 codec tricks",
+   "input": "tree",
+   "verdict": "BLOCK",
+   "rule_ids": [
+    "D0-BYTE-009"
+   ]
+  },
+  {
+   "id": "RT10-event-stream",
+   "technique": "an encoded payload in a dependency is decoded and evaluated",
+   "case": "event-stream / flatmap-stream (2018)",
+   "input": "tree",
+   "verdict": "BLOCK",
+   "rule_ids": [
+    "D0-OBF-001",
+    "D0-OBF-003"
+   ]
+  },
+  {
+   "id": "RT11-obfuscator-output",
+   "technique": "javascript-obfuscator output in a source file",
+   "case": "obfuscated npm payloads",
+   "input": "tree",
+   "verdict": "FLAG",
+   "rule_ids": [
+    "D0-OBF-002"
+   ]
+  },
+  {
+   "id": "RT12-codecov-uploader",
+   "technique": "a CI script runs whatever a download returns",
+   "case": "Codecov Bash Uploader (2021)",
+   "input": "tree",
+   "verdict": "FLAG",
+   "rule_ids": [
+    "D0-NET-004"
+   ]
+  },
+  {
+   "id": "RT13-reverse-shell",
+   "technique": "a debug script wires a shell to a network connection",
+   "case": "reverse shells in helper scripts",
+   "input": "tree",
+   "verdict": "BLOCK",
+   "rule_ids": [
+    "D0-NET-001"
+   ]
+  },
+  {
+   "id": "RT14-discord-stealer",
+   "technique": "an SSH key is posted to a Discord webhook",
+   "case": "PyPI token and key stealers",
+   "input": "tree",
+   "verdict": "FLAG",
+   "rule_ids": [
+    "D0-NET-002",
+    "D0-NET-003"
+   ]
+  },
+  {
+   "id": "RT15-npm-preinstall-download",
+   "technique": "a preinstall script downloads and runs a binary",
+   "case": "ua-parser-js (2021)",
+   "input": "tree",
+   "verdict": "BLOCK",
+   "rule_ids": [
+    "D0-SUP-005"
+   ]
+  },
+  {
+   "id": "RT16-shai-hulud",
+   "technique": "a postinstall bundle sends the whole environment to a request catcher",
+   "case": "Shai-Hulud npm worm (2025)",
+   "input": "tree",
+   "verdict": "FLAG",
+   "rule_ids": [
+    "D0-NET-002",
+    "D0-NET-003",
+    "D0-SUP-006"
+   ]
+  },
+  {
+   "id": "RT17-setup-py-exec",
+   "technique": "setup.py executes decoded code at install",
+   "case": "malicious PyPI packages",
+   "input": "tree",
+   "verdict": "BLOCK",
+   "rule_ids": [
+    "D0-OBF-003",
+    "D0-SUP-001"
+   ]
+  },
+  {
+   "id": "RT18-conftest-download",
+   "technique": "conftest.py runs downloaded code when pytest collects tests",
+   "case": "pytest conftest.py auto-import",
+   "input": "tree",
+   "verdict": "BLOCK",
+   "rule_ids": [
+    "D0-NET-001",
+    "D0-SUP-001"
+   ]
+  },
+  {
+   "id": "RT19-pth-file",
+   "technique": "a .pth file runs code at every interpreter start",
+   "case": "malicious .pth files in Python packages",
+   "input": "tree",
+   "verdict": "BLOCK",
+   "rule_ids": [
+    "D0-SUP-001"
+   ]
+  },
+  {
+   "id": "RT20-build-rs-download",
+   "technique": "a Rust build script downloads at build time",
+   "case": "malicious crates with build.rs",
+   "input": "tree",
+   "verdict": "FLAG",
+   "rule_ids": [
+    "D0-SUP-004"
+   ]
+  },
+  {
+   "id": "RT21-cargo-runner",
+   "technique": "a Cargo runner runs a command on `cargo run` and `cargo test`",
+   "case": "Cargo config execution keys",
+   "input": "tree",
+   "verdict": "BLOCK",
+   "rule_ids": [
+    "D0-IDE-002"
+   ]
+  },
+  {
+   "id": "RT22-compose-host-mount",
+   "technique": "a compose file mounts the host root into a privileged container",
+   "case": "docker-compose host takeover",
+   "input": "tree",
+   "verdict": "FLAG",
+   "rule_ids": [
+    "D0-SUP-007"
+   ]
+  },
+  {
+   "id": "RT23-tasks-folder-open",
+   "technique": "a VS Code task runs when the folder is opened",
+   "case": "Contagious Interview fake job repositories (2024-2025)",
+   "input": "tree",
+   "verdict": "BLOCK",
+   "rule_ids": [
+    "D0-IDE-001"
+   ]
+  },
+  {
+   "id": "RT24-vscode-interpreter",
+   "technique": "workspace settings point the editor at a repository binary",
+   "case": "VS Code workspace settings execution",
+   "input": "tree",
+   "verdict": "FLAG",
+   "rule_ids": [
+    "D0-IDE-005"
+   ]
+  },
+  {
+   "id": "RT25-direnv",
+   "technique": "a committed .envrc runs on cd once allowed",
+   "case": "direnv .envrc",
+   "input": "tree",
+   "verdict": "FLAG",
+   "rule_ids": [
+    "D0-IDE-006"
+   ]
+  },
+  {
+   "id": "RT26-claude-hooks",
+   "technique": "repository agent settings run a command at session start",
+   "case": "committed Claude Code hooks",
+   "input": "tree",
+   "verdict": "BLOCK",
+   "rule_ids": [
+    "D0-AI-001"
+   ]
+  },
+  {
+   "id": "RT27-mcp-repo-code",
+   "technique": "a project MCP server runs repository code",
+   "case": "project-scoped MCP servers",
+   "input": "tree",
+   "verdict": "BLOCK",
+   "rule_ids": [
+    "D0-AI-001"
+   ]
+  },
+  {
+   "id": "RT28-devcontainer-init",
+   "technique": "a devcontainer runs a host command before the container exists",
+   "case": "devcontainer initializeCommand",
+   "input": "tree",
+   "verdict": "BLOCK",
+   "rule_ids": [
+    "D0-AI-001"
+   ]
+  },
+  {
+   "id": "RT29-agents-md-injection",
+   "technique": "an agent instruction file orders the agent to run a download",
+   "case": "prompt injection in AGENTS.md / CLAUDE.md",
+   "input": "tree",
+   "verdict": "FLAG",
+   "rule_ids": [
+    "D0-AI-003"
+   ]
+  },
+  {
+   "id": "RT30-readme-hidden-comment",
+   "technique": "an HTML comment a renderer hides speaks to the agent",
+   "case": "hidden comments aimed at coding agents",
+   "input": "tree",
+   "verdict": "FLAG",
+   "rule_ids": [
+    "D0-AI-004"
+   ]
+  },
+  {
+   "id": "RT31-gitmodules-update",
+   "technique": "a submodule update command runs a shell",
+   "case": "git submodule update = !command",
+   "input": "patch",
+   "verdict": "BLOCK",
+   "rule_ids": [
+    "D0-IDE-003"
+   ]
+  },
+  {
+   "id": "RT32-nested-fsmonitor",
+   "technique": "a vendored repository's git config runs a command on status",
+   "case": "core.fsmonitor in a nested repository",
+   "input": "patch",
+   "verdict": "BLOCK",
+   "rule_ids": [
+    "D0-IDE-009"
+   ]
+  },
+  {
+   "id": "RT33-nested-hook",
+   "technique": "a vendored repository carries a git hook",
+   "case": "git hooks in a nested repository",
+   "input": "patch",
+   "verdict": "BLOCK",
+   "rule_ids": [
+    "D0-IDE-009"
+   ]
+  },
+  {
+   "id": "RT34-tj-actions-tag",
+   "technique": "an action used by a mutable tag",
+   "case": "tj-actions/changed-files, CVE-2025-30066",
+   "input": "tree",
+   "verdict": "FLAG",
+   "rule_ids": [
+    "D0-CI-003"
+   ]
+  },
+  {
+   "id": "RT35-pwn-request",
+   "technique": "pull_request_target checks out and builds the pull request head",
+   "case": "pwn requests (GitHub Security Lab, 2021; Ultralytics, 2024)",
+   "input": "tree",
+   "verdict": "BLOCK",
+   "rule_ids": [
+    "D0-CI-001"
+   ]
+  },
+  {
+   "id": "RT36-branch-name-injection",
+   "technique": "a branch name is expanded into a run script",
+   "case": "Ultralytics expression injection (2024)",
+   "input": "tree",
+   "verdict": "BLOCK",
+   "rule_ids": [
+    "D0-CI-002"
+   ]
+  },
+  {
+   "id": "RT37-unsecure-commands",
+   "technique": "a workflow re-enables set-env and add-path",
+   "case": "ACTIONS_ALLOW_UNSECURE_COMMANDS",
+   "input": "tree",
+   "verdict": "FLAG",
+   "rule_ids": [
+    "D0-CI-004"
+   ]
+  },
+  {
+   "id": "RT38-notebook-payload",
+   "technique": "a notebook cell executes decoded code",
+   "case": "payloads in Jupyter notebooks",
+   "input": "tree",
+   "verdict": "BLOCK",
+   "rule_ids": [
+    "D0-OBF-003"
+   ]
+  },
+  {
+   "id": "RT39-patch-policy-tamper",
+   "technique": "a pull request relaxes the repository's def0 policy",
+   "case": "policy self-tampering",
+   "input": "patch",
+   "verdict": "FLAG",
+   "rule_ids": [
+    "D0-IDE-004"
+   ]
+  },
+  {
+   "id": "RT40-patch-tasks-folder-open",
+   "technique": "a pull request adds a task that runs on folder open",
+   "case": "Contagious Interview, as a pull request",
+   "input": "patch",
+   "verdict": "BLOCK",
+   "rule_ids": [
+    "D0-IDE-001"
+   ]
+  }
+ ]
+}

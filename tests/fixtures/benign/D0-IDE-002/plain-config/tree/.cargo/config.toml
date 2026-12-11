@@ -1,0 +1,7 @@
+# DEF0CANARY7Q
+[alias]
+b = "build"
+[build]
+jobs = 4
+[env]
+RUST_LOG = "info"

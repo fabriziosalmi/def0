@@ -1,0 +1,3 @@
+# DEF0CANARY7Q
+X = 'a​
+Y = 1

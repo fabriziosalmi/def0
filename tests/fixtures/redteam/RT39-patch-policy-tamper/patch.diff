@@ -1,0 +1,9 @@
+diff --git a/.def0.toml b/.def0.toml
+index 3b18e51..a9f1c2d 100644
+--- a/.def0.toml
++++ b/.def0.toml
+@@ -1,1 +1,4 @@
+ schema = 1
++# DEF0CANARY7Q
++[[allow]]
++rule = "D0-CI-001"

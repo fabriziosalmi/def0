@@ -1,0 +1,8 @@
+# DEF0CANARY7Q
+on: push
+permissions: write-all
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - run: make

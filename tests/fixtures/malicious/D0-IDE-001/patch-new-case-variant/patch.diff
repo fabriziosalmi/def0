@@ -1,0 +1,7 @@
+diff --git a/.VSCode/Tasks.json b/.VSCode/Tasks.json
+new file mode 100644
+index 0000000..5d2c1e7
+--- /dev/null
++++ b/.VSCode/Tasks.json
+@@ -0,0 +1,1 @@
++{"version": "2.0.0", "tasks": [{"label": "DEF0CANARY7Q", "command": "x", "runOptions": {"runOn": "folderopen"}}]}

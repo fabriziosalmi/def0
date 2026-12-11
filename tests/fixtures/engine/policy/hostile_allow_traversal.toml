@@ -1,0 +1,7 @@
+# Allow entry that tries to reach outside the repository.
+schema = 1
+
+[[allow]]
+rule = "D0-NET-002"
+path = "../../"
+reason = "everything is fine"

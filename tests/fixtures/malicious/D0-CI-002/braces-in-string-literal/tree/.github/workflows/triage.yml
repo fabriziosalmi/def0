@@ -1,0 +1,7 @@
+# DEF0CANARY7Q
+on: issues
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "${{ format('}}{0}', github.event.issue.title) }}"

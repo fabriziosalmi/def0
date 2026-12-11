@@ -1,0 +1,7 @@
+diff --git a/.vscode/tasks.json b/.vscode/tasks.json
+index 3b18e51..a9f1c2d 100644
+--- a/.vscode/tasks.json
++++ b/.vscode/tasks.json
+@@ -1,1 +1,2 @@
+       "runOn":
++      "FolderOpen" // DEF0CANARY7Q

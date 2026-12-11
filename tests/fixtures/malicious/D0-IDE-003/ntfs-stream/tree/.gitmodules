@@ -1,0 +1,4 @@
+# DEF0CANARY7Q
+[submodule "x"]
+	path = .git::$INDEX_ALLOCATION/hooks
+	url = https://example.org/x.git

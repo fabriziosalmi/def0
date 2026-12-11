@@ -1,0 +1,4 @@
+{
+  // DEF0CANARY7Q
+  "python.defaultInterpreterPath": "./venv/bin/python",
+}

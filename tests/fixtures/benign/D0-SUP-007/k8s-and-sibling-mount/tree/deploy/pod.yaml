@@ -1,0 +1,9 @@
+# DEF0CANARY7Q
+apiVersion: v1
+kind: Pod
+spec:
+  containers:
+    - name: a
+      image: alpine:3.20
+      securityContext:
+        privileged: true

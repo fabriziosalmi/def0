@@ -1,0 +1,7 @@
+diff --git a/.def0.toml b/.def0.toml
+deleted file mode 100644
+index 7898192..0000000
+--- a/.def0.toml
++++ /dev/null
+@@ -1 +0,0 @@
+-schema = 1

