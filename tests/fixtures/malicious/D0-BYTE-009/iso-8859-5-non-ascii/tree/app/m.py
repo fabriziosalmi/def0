@@ -1,0 +1,3 @@
+# -*- coding: iso-8859-5 -*-
+# DEF0CANARY7Q
+is–dmin = 1

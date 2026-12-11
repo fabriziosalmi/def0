@@ -158,7 +158,7 @@ fn mixed_tokens(text: &str) -> impl Iterator<Item = Mixed> + '_ {
     text.char_indices()
         .chain(std::iter::once((text.len(), ' ')))
         .filter_map(move |(i, c)| {
-            if c.is_alphanumeric() || c == '_' {
+            if c.is_alphanumeric() || c == '_' || c == '$' {
                 if is_confusable(c) {
                     first_confusable.get_or_insert(i);
                 } else if is_latin(c) {
@@ -183,17 +183,52 @@ pub(crate) fn mixed_token(text: &str) -> Option<usize> {
     mixed_tokens(text).next().map(|m| m.at)
 }
 
-/// The literal spans of a whole source file (D-040). None for a patch
-/// fragment (the lexer cannot know whether an added line starts inside a
-/// string), a language without a lexer, or a file the lexer refuses: then
-/// everything is code.
-fn literal_spans(file: &FileInput<'_>, text: &str) -> Vec<lex::Span> {
+/// The literal spans of every reading of a whole source file (D-040,
+/// D-046). None for a patch fragment (the lexer cannot know whether an added
+/// line starts inside a string), a language without a lexer, a file the
+/// lexer refuses, or a file whose reading could differ from its
+/// interpreter's (`downgrade_withheld`): then everything is code.
+fn literal_readings(file: &FileInput<'_>, text: &str) -> Vec<Vec<lex::Span>> {
     if file.mode != InputMode::Whole {
         return Vec::new();
     }
-    lex::lang(file.path.as_match(), text)
-        .and_then(|l| lex::literal_spans(l, text).ok())
-        .unwrap_or_default()
+    let Some(lang) = lex::lang(file.path.as_match(), text) else {
+        return Vec::new();
+    };
+    if downgrade_withheld(file.path.as_match(), lang, text) {
+        return Vec::new();
+    }
+    lex::literal_readings(lang, text).unwrap_or_default()
+}
+
+/// A file whose literal spans could differ from what its interpreter reads
+/// (SPEC §13, D-046).
+fn downgrade_withheld(path: &str, lang: lex::Lang, text: &str) -> bool {
+    // Line terminators the lexer does not end a comment at: a lone CR for
+    // Python and JavaScript, U+2028 and U+2029 for JavaScript. Go, Rust and
+    // shell end comments at LF only, as the lexer does.
+    let bytes = text.as_bytes();
+    let lone_cr = matches!(lang, lex::Lang::Python | lex::Lang::Js { .. })
+        && bytes
+            .iter()
+            .enumerate()
+            .any(|(i, &b)| b == b'\r' && bytes.get(i + 1) != Some(&b'\n'));
+    let other_terminator =
+        matches!(lang, lex::Lang::Js { .. }) && text.contains(['\u{2028}', '\u{2029}']);
+    let foreign_shebang = lex::shebang(text).is_some_and(|s| !same_family(s, lang));
+    let notebook_cells = path.to_ascii_lowercase().contains(".ipynb.cells");
+    let html_comment =
+        matches!(lang, lex::Lang::Js { .. }) && (text.contains("<!--") || text.contains("-->"));
+    lone_cr || other_terminator || foreign_shebang || notebook_cells || html_comment
+}
+
+/// A shebang's language is the file's lexer language (JSX aside).
+fn same_family(shebang: Option<lex::Lang>, lang: lex::Lang) -> bool {
+    match (shebang, lang) {
+        (Some(lex::Lang::Js { .. }), lex::Lang::Js { .. }) => true,
+        (Some(s), l) => s == l,
+        (None, _) => false,
+    }
 }
 
 /// `from..to` lies inside one literal span (spans are sorted and disjoint).
@@ -202,6 +237,11 @@ fn in_literal(spans: &[lex::Span], from: usize, to: usize) -> bool {
     k.checked_sub(1)
         .and_then(|k| spans.get(k))
         .is_some_and(|&(_, end)| to <= end)
+}
+
+/// `from..to` lies inside a literal in every reading (and there is one).
+fn in_every_reading(readings: &[Vec<lex::Span>], from: usize, to: usize) -> bool {
+    !readings.is_empty() && readings.iter().all(|spans| in_literal(spans, from, to))
 }
 
 /// One hit of D0-BYTE-003/004: where it is reported, the byte range that
@@ -218,14 +258,14 @@ struct Hit {
 /// The file is lexed only when it has a hit.
 fn judge(hits: &[Hit], file: &FileInput<'_>, text: &str) -> Option<(Level, usize)> {
     let first = hits.first()?.at;
-    let spans = if hits.iter().any(|h| !h.anywhere) {
-        literal_spans(file, text)
+    let readings = if hits.iter().any(|h| !h.anywhere) {
+        literal_readings(file, text)
     } else {
         Vec::new()
     };
     match hits
         .iter()
-        .find(|h| h.anywhere || !in_literal(&spans, h.from, h.to))
+        .find(|h| h.anywhere || !in_every_reading(&readings, h.from, h.to))
     {
         Some(h) => Some((Level::Block, h.at)),
         None => Some((Level::Flag, first)),
@@ -286,10 +326,35 @@ pub(crate) fn is_invisible_in_source(c: char) -> bool {
             | '\u{061C}'
             // Mongolian variation selectors, deprecated format characters,
             // interlinear annotation controls.
-            | '\u{180B}'..='\u{180D}'
+            | '\u{180B}'..='\u{180F}'
             | '\u{206A}'..='\u{206F}'
             | '\u{FFF9}'..='\u{FFFB}'
     )
+}
+
+/// U+200D or U+FE0F right after an identifier character, where JavaScript
+/// reads it as part of the name (D-046); a keycap emoji (`1`, U+FE0F,
+/// U+20E3) is not one, nor an emoji after a letterlike symbol (U+2139 is a
+/// letter to Unicode).
+fn joins_identifier(text: &str, i: usize, c: char) -> bool {
+    if c != '\u{200D}' && c != '\u{FE0F}' {
+        return false;
+    }
+    let before = text
+        .get(..i)
+        .and_then(|t| t.chars().next_back())
+        .is_some_and(|p| {
+            p.is_ascii_alphanumeric()
+                || p == '_'
+                || p == '$'
+                || (p.is_alphanumeric()
+                    && !matches!(p, '\u{2000}'..='\u{2BFF}' | '\u{3000}'..='\u{303F}'))
+        });
+    let keycap = c == '\u{FE0F}'
+        && text
+            .get(i + c.len_utf8()..)
+            .is_some_and(|t| t.starts_with('\u{20E3}'));
+    before && !keycap
 }
 
 fn is_vs_supplement(c: char) -> bool {
@@ -311,7 +376,8 @@ impl Rule for Invisible {
                 let anywhere = is_vs_supplement(c);
                 let in_source = source
                     && (is_invisible_in_source(c)
-                        || (c == '\u{FEFF}' && (i > 0 || file.mode == InputMode::Fragment)));
+                        || (c == '\u{FEFF}' && (i > 0 || file.mode == InputMode::Fragment))
+                        || joins_identifier(&text, i, c));
                 (anywhere || in_source).then(|| Hit {
                     at: i,
                     from: i,
@@ -418,6 +484,16 @@ fn ascii_compatible_codec(name: &str) -> bool {
     .any(|p| n.starts_with(p))
 }
 
+/// UTF-8 and ASCII under the names Python accepts: the codecs def0 reads a
+/// file with (D-013); ASCII refuses any other byte.
+fn utf8_or_ascii_codec(name: &str) -> bool {
+    let n = name.to_ascii_lowercase().replace('_', "-");
+    matches!(
+        n.as_str(),
+        "utf-8" | "utf8" | "utf-8-sig" | "ascii" | "us-ascii"
+    ) || n.starts_with("utf-8-")
+}
+
 fn is_python(file: &FileInput<'_>, text: &str) -> bool {
     matches!(
         crate::text::extension(file.path.as_match()).as_deref(),
@@ -448,19 +524,25 @@ impl Rule for EncodingCookie {
         let re = cookie_re()?;
         let lines = 3 - file.first_line;
         for (idx, line) in (0u32..).zip(text.lines().take(lines as usize)) {
-            if let Some(codec) = re.captures(line).and_then(|c| c.get(1))
-                && !ascii_compatible_codec(codec.as_str())
-            {
-                hit(
-                    out,
-                    ENCODING_COOKIE,
-                    Level::Block,
-                    file,
-                    (file.first_line + idx, 0),
-                    "Python encoding declaration that is not ASCII-compatible: the file runs differently from how it reads. Use utf-8.",
-                );
-                return Ok(());
-            }
+            let Some(codec) = re.captures(line).and_then(|c| c.get(1)) else {
+                continue;
+            };
+            let message = if !ascii_compatible_codec(codec.as_str()) {
+                "Python encoding declaration that is not ASCII-compatible: the file runs differently from how it reads. Use utf-8."
+            } else if !utf8_or_ascii_codec(codec.as_str()) && !content.is_ascii() {
+                "Python encoding declaration other than UTF-8 in a file with non-ASCII bytes: Python reads letters and marks that the other checks do not see. Use utf-8."
+            } else {
+                continue;
+            };
+            hit(
+                out,
+                ENCODING_COOKIE,
+                Level::Block,
+                file,
+                (file.first_line + idx, 0),
+                message,
+            );
+            return Ok(());
         }
         Ok(())
     }
@@ -580,5 +662,96 @@ mod tests {
             None,
             "trailing whitespace hides nothing"
         );
+    }
+
+    #[test]
+    fn downgrade_withheld_d046() {
+        use lex::Lang;
+        let js = Lang::Js { jsx: true };
+        let ok = |p: &str, l: Lang, t: &str| !downgrade_withheld(p, l, t);
+        assert!(ok("a.js", js, "// x\r\nconst y = 1;\r\n"), "CRLF");
+        assert!(!ok("a.js", js, "// x\rconst y = 1;\n"), "lone CR");
+        assert!(!ok("a.js", js, "// x\u{2028}y = 1\n"));
+        assert!(!ok("a.js", js, "// x\u{2029}y = 1\n"));
+        assert!(
+            ok("a.js", js, "// x\u{85}y = 1\n"),
+            "NEL ends no JavaScript comment"
+        );
+        assert!(
+            ok("a.py", Lang::Python, "# x\u{2028}y = 1\n"),
+            "nor a Python one"
+        );
+        assert!(!ok("a.py", Lang::Python, "# x\ry = 1\n"));
+        assert!(
+            ok("a.go", Lang::Go, "// x\ry := 1\n"),
+            "Go ends comments at LF only"
+        );
+        assert!(
+            !ok("a.js", js, "#!/usr/bin/env python3\nx = 1\n"),
+            "foreign shebang"
+        );
+        assert!(
+            !ok("a.py", Lang::Python, "#!/usr/bin/perl\nx = 1\n"),
+            "unknown shebang"
+        );
+        assert!(ok("a.js", js, "#!/usr/bin/env node\nx = 1\n"));
+        assert!(ok("a.rs", Lang::Rust, "#![forbid(unsafe_code)]\n"));
+        assert!(
+            !ok("n.ipynb.cells.py", Lang::Python, "x = 1\n"),
+            "notebook cells"
+        );
+        assert!(!ok("a.js", js, "<!-- x\n"));
+        assert!(!ok("a.js", js, "x\n--> y\n"));
+        assert!(
+            ok("a.py", Lang::Python, "x = '<!--'\n"),
+            "HTML comments are JavaScript only"
+        );
+    }
+
+    #[test]
+    fn identifier_joiners_d046() {
+        assert!(joins_identifier("isAdmin\u{200D}", 7, '\u{200D}'));
+        assert!(joins_identifier("isAdmin\u{FE0F}", 7, '\u{FE0F}'));
+        assert!(joins_identifier("x$\u{200D}", 2, '\u{200D}'));
+        assert!(
+            !joins_identifier("1\u{FE0F}\u{20E3}", 1, '\u{FE0F}'),
+            "keycap"
+        );
+        assert!(
+            !joins_identifier("\u{2764}\u{FE0F}", 3, '\u{FE0F}'),
+            "emoji"
+        );
+        assert!(
+            !joins_identifier("\u{2139}\u{FE0F}", 3, '\u{FE0F}'),
+            "information emoji"
+        );
+        assert!(
+            joins_identifier("\u{0434}\u{200D}", 2, '\u{200D}'),
+            "Cyrillic letter"
+        );
+        assert!(
+            !joins_identifier("\u{1F468}\u{200D}\u{1F4BB}", 4, '\u{200D}'),
+            "emoji ZWJ sequence"
+        );
+        assert!(is_invisible_in_source('\u{180F}'));
+        assert_eq!(mixed_token("x$\u{0430} = 1"), Some(2), "`$` joins a token");
+    }
+
+    #[test]
+    fn utf8_codecs() {
+        for ok in [
+            "utf-8",
+            "UTF8",
+            "utf_8",
+            "utf-8-sig",
+            "utf-8-unix",
+            "ascii",
+            "us-ascii",
+        ] {
+            assert!(utf8_or_ascii_codec(ok), "{ok}");
+        }
+        for other in ["latin-1", "iso-8859-5", "cp1252", "iso8859-8"] {
+            assert!(!utf8_or_ascii_codec(other), "{other}");
+        }
     }
 }

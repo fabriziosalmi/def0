@@ -92,20 +92,31 @@ pub(crate) fn lang(path: &str, text: &str) -> Option<Lang> {
     if by_ext.is_some() {
         return by_ext;
     }
+    shebang(text).flatten()
+}
+
+/// The language a shebang line names: `None` without a shebang, `Some(None)`
+/// when it names an interpreter the lexers do not know. `#![` opens a Rust
+/// inner attribute, not a shebang.
+pub(crate) fn shebang(text: &str) -> Option<Option<Lang>> {
     let first = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let line = first.strip_prefix("#!")?.lines().next().unwrap_or("");
+    let rest = first.strip_prefix("#!")?;
+    if rest.trim_start().starts_with('[') {
+        return None;
+    }
+    let line = rest.lines().next().unwrap_or("");
     for word in line.split(|c: char| c.is_whitespace() || c == '/') {
         let w = word.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
         match w {
-            "python" | "pypy" => return Some(Lang::Python),
+            "python" | "pypy" => return Some(Some(Lang::Python)),
             "node" | "deno" | "bun" | "nodejs" | "tsx" | "ts-node" => {
-                return Some(Lang::Js { jsx: false });
+                return Some(Some(Lang::Js { jsx: false }));
             }
-            "sh" | "bash" | "zsh" | "ksh" | "dash" | "ash" => return Some(Lang::Shell),
+            "sh" | "bash" | "zsh" | "ksh" | "dash" | "ash" => return Some(Some(Lang::Shell)),
             _ => {}
         }
     }
-    None
+    Some(None)
 }
 
 /// Lexes `text` as `lang`.
@@ -122,12 +133,30 @@ pub(crate) fn literal_spans(lang: Lang, text: &str) -> Result<Vec<Span>, LexErro
     Ok(lits)
 }
 
+/// The literal spans of every reading of a text (D-046): one for most
+/// languages; three for JavaScript and TypeScript, whose regex-or-division
+/// decision is a heuristic (the lexer's, every `/` a division, every `/` a
+/// regex). A byte is in a literal only when it is in all of them.
+pub(crate) fn literal_readings(lang: Lang, text: &str) -> Result<Vec<Vec<Span>>, LexError> {
+    let Lang::Js { jsx } = lang else {
+        return Ok(vec![literal_spans(lang, text)?]);
+    };
+    [Slash::Heuristic, Slash::Division, Slash::Regex]
+        .into_iter()
+        .map(|slash| {
+            let (_, mut lits) = Js::new(text, jsx, slash).run()?;
+            lits.sort_unstable();
+            Ok(lits)
+        })
+        .collect()
+}
+
 type Lexed<'a> = (Vec<Tok<'a>>, Vec<Span>);
 
 fn lex(lang: Lang, text: &str) -> Result<Lexed<'_>, LexError> {
     match lang {
         Lang::Python => Python::new(text).run(),
-        Lang::Js { jsx } => Js::new(text, jsx).run(),
+        Lang::Js { jsx } => Js::new(text, jsx, Slash::Heuristic).run(),
         Lang::Go => c_like(text, CLike::Go),
         Lang::Rust => c_like(text, CLike::Rust),
         Lang::Shell => Shell::new(text).run(),
@@ -212,7 +241,9 @@ impl<'a> Cur<'a> {
             return None;
         }
         let rest = self.s.get(self.i + 1..)?;
-        let end = rest.find('}')?;
+        // At most 8 digits: the search stays bounded, so a run of unclosed
+        // `\u{` is linear (D-046).
+        let end = rest.bytes().take(9).position(|b| b == b'}')?;
         let d = &rest[..end];
         if d.is_empty() || d.len() > 8 || !d.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
@@ -772,9 +803,26 @@ enum JsFrame {
     Children,
 }
 
+/// How the JavaScript lexer decides between a regex literal and a division
+/// at a `/` whose reading depends on what came before (D-046).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Slash {
+    /// By the previous token, as a parser would.
+    Heuristic,
+    /// Never a regex.
+    Division,
+    /// Always a regex.
+    Regex,
+}
+
 struct Js<'a> {
     c: Cur<'a>,
     jsx: bool,
+    slash: Slash,
+    /// The next code token starts a template or JSX interpolation.
+    interp_start: bool,
+    /// `class` was seen and its body's `{` has not opened yet.
+    class_head: bool,
     out: Vec<Tok<'a>>,
     st: Vec<JsFrame>,
     /// For each open `(`: whether it follows `if`, `while`, `for` or `with`.
@@ -804,10 +852,11 @@ const JS_EXPR_KEYWORDS: &[&str] = &[
     "else",
     "yield",
     "await",
+    "default",
 ];
 
 impl<'a> Js<'a> {
-    fn new(s: &'a str, jsx: bool) -> Self {
+    fn new(s: &'a str, jsx: bool, slash: Slash) -> Self {
         let mut c = Cur::new(s);
         if c.starts("#!") {
             c.skip_line();
@@ -815,6 +864,9 @@ impl<'a> Js<'a> {
         Self {
             c,
             jsx,
+            slash,
+            interp_start: false,
+            class_head: false,
             out: Vec::new(),
             st: vec![JsFrame::Code {
                 interp: false,
@@ -832,8 +884,21 @@ impl<'a> Js<'a> {
         self.out.last()
     }
 
+    /// The token before the last one is `.` or `?.`: the last one is a
+    /// property name, even when it spells a keyword.
+    fn after_dot(&self) -> bool {
+        self.out
+            .len()
+            .checked_sub(2)
+            .and_then(|k| self.out.get(k))
+            .is_some_and(|t| t.kind == Kind::Punct && matches!(t.value.as_ref(), "." | "?."))
+    }
+
     /// An expression may start here: `/` is a regex, `<` may be JSX.
     fn expr_start(&self) -> bool {
+        if self.interp_start {
+            return true;
+        }
         if self.operand {
             return false;
         }
@@ -844,8 +909,27 @@ impl<'a> Js<'a> {
             None => true,
             Some(t) => match t.kind {
                 Kind::Num | Kind::Str | Kind::Regex | Kind::Word => false,
-                Kind::Ident => JS_EXPR_KEYWORDS.contains(&t.value.as_ref()),
+                Kind::Ident => JS_EXPR_KEYWORDS.contains(&t.value.as_ref()) && !self.after_dot(),
                 Kind::Punct => !matches!(t.value.as_ref(), ")" | "]" | "}" | "++" | "--"),
+            },
+        }
+    }
+
+    /// What came before decides `/` without doubt: after a number, a string,
+    /// a regex or a punctuator other than `)`, `}`, `++` and `--`. The other
+    /// readings (D-046) change only the other places: after an identifier or
+    /// keyword, `)`, `}`, `++`, `--`, at an interpolation's start and after a
+    /// JSX element.
+    fn slash_is_certain(&self) -> bool {
+        if self.interp_start || self.operand {
+            return false;
+        }
+        match self.last() {
+            None => true,
+            Some(t) => match t.kind {
+                Kind::Num | Kind::Str | Kind::Regex | Kind::Word => true,
+                Kind::Ident => false,
+                Kind::Punct => !matches!(t.value.as_ref(), ")" | "}" | "++" | "--"),
             },
         }
     }
@@ -993,6 +1077,7 @@ impl<'a> Js<'a> {
                     interp: true,
                     depth: 0,
                 });
+                self.interp_start = true;
                 nest(self.st.len(), self.c.i)?;
                 break;
             }
@@ -1101,6 +1186,7 @@ impl<'a> Js<'a> {
                     interp: true,
                     depth: 0,
                 });
+                self.interp_start = true;
                 nest(self.st.len(), self.c.i)?;
             }
             b'"' | b'\'' => {
@@ -1149,6 +1235,7 @@ impl<'a> Js<'a> {
                         interp: true,
                         depth: 0,
                     });
+                    self.interp_start = true;
                     nest(self.st.len(), self.c.i)?;
                     break;
                 }
@@ -1201,17 +1288,28 @@ impl<'a> Js<'a> {
             }
             b'/' if self.c.at(1) == Some(b'*') => {
                 let rest = self.c.s.get(self.c.i + 2..).unwrap_or("");
-                let len = rest.find("*/").map_or(rest.len(), |e| e + 2);
-                self.nl |= rest[..len].contains('\n');
-                self.c.i += 2 + len;
-                self.c.lit(start);
-                return Ok(true);
+                if let Some(e) = rest.find("*/") {
+                    let len = e + 2;
+                    self.nl |= rest[..len].contains('\n');
+                    self.c.i += 2 + len;
+                    self.c.lit(start);
+                    return Ok(true);
+                }
+                // Unclosed: not valid JavaScript. Read the rest as code, so
+                // a `/*` cannot hide it (D-046).
             }
             _ => {}
         }
         let can_expr = self.expr_start();
+        let regex = match self.slash {
+            _ if self.slash_is_certain() => can_expr,
+            Slash::Heuristic => can_expr,
+            Slash::Division => false,
+            Slash::Regex => true,
+        };
         self.closed_stmt = false;
         self.operand = false;
+        self.interp_start = false;
         match b {
             b'\'' | b'"' => self.string(start, b),
             b'`' => {
@@ -1223,7 +1321,7 @@ impl<'a> Js<'a> {
                 let n = number(&mut self.c);
                 self.out.push(tok(Kind::Num, start, n));
             }
-            b'/' if can_expr => self.regex(start),
+            b'/' if regex && self.c.at(1) != Some(b'*') => self.regex(start),
             b'<' if can_expr && self.jsx_starts() => {
                 self.c.i += 1;
                 self.st.push(JsFrame::Tag { closing: false });
@@ -1237,6 +1335,12 @@ impl<'a> Js<'a> {
                 let ch = self.c.ch().unwrap_or(' ');
                 if ident_start(ch) || ch == '$' || self.c.starts("\\u") {
                     let (v, hidden) = self.ident();
+                    let dot = self.last().is_some_and(|t| {
+                        t.kind == Kind::Punct && matches!(t.value.as_ref(), "." | "?.")
+                    });
+                    if v == "class" && !dot {
+                        self.class_head = true;
+                    }
                     let mut t = tok(Kind::Ident, start, v);
                     t.hidden = hidden;
                     self.out.push(t);
@@ -1263,17 +1367,20 @@ impl<'a> Js<'a> {
             }
             ")" => self.closed_stmt = self.parens.pop().unwrap_or(false),
             "{" => {
-                let block = match prev {
-                    None => true,
-                    Some(t) => match t.kind {
-                        Kind::Punct => matches!(t.value.as_ref(), ")" | ";" | "{" | "}" | "=>"),
-                        Kind::Ident => matches!(
-                            t.value.as_ref(),
-                            "else" | "do" | "try" | "finally" | "static"
-                        ),
-                        _ => false,
-                    },
-                };
+                // A class body is a block: `/` after its `}` starts a regex.
+                let class_body = std::mem::take(&mut self.class_head);
+                let block = class_body
+                    || match prev {
+                        None => true,
+                        Some(t) => match t.kind {
+                            Kind::Punct => matches!(t.value.as_ref(), ")" | ";" | "{" | "}" | "=>"),
+                            Kind::Ident => matches!(
+                                t.value.as_ref(),
+                                "else" | "do" | "try" | "finally" | "static"
+                            ),
+                            _ => false,
+                        },
+                    };
                 self.braces.push(block);
             }
             "}" => self.closed_stmt = self.braces.pop().unwrap_or(true),
@@ -1584,8 +1691,13 @@ fn c_like(text: &str, lang: CLike) -> Result<Lexed<'_>, LexError> {
 
 enum ShFrame {
     /// Commands; `close` is the byte that ends this level (`)` for `$(`,
-    /// a backtick for backticks), with the open `(` count inside it.
-    Code { close: Option<u8>, depth: u32 },
+    /// a backtick for backticks), with the open `(` count inside it and the
+    /// open `case` count (a `)` ending a pattern does not close `$(`).
+    Code {
+        close: Option<u8>,
+        depth: u32,
+        cases: u32,
+    },
     /// Inside double quotes, or an unquoted here-document body (`heredoc`:
     /// the delimiter, whether leading tabs are stripped, and the index of
     /// its `<<` token).
@@ -1619,6 +1731,7 @@ impl<'a> Shell<'a> {
             st: vec![ShFrame::Code {
                 close: None,
                 depth: 0,
+                cases: 0,
             }],
             pending: std::collections::VecDeque::new(),
             want_delim: None,
@@ -1991,6 +2104,7 @@ impl<'a> Shell<'a> {
                     return self.push(ShFrame::Code {
                         close: Some(b')'),
                         depth: 0,
+                        cases: 0,
                     });
                 }
                 b'`' => {
@@ -2002,6 +2116,7 @@ impl<'a> Shell<'a> {
                     return self.push(ShFrame::Code {
                         close: Some(b'`'),
                         depth: 0,
+                        cases: 0,
                     });
                 }
                 b'$' if self.c.at(1) == Some(b'{') => self.braced_param(&mut v),
@@ -2036,9 +2151,13 @@ impl<'a> Shell<'a> {
             return Ok(false);
         };
         let start = self.c.i;
-        let (close, depth) = match self.st.last() {
-            Some(ShFrame::Code { close, depth }) => (*close, *depth),
-            _ => (None, 0),
+        let (close, depth, cases) = match self.st.last() {
+            Some(ShFrame::Code {
+                close,
+                depth,
+                cases,
+            }) => (*close, *depth, *cases),
+            _ => (None, 0, 0),
         };
         match b {
             b' ' | b'\t' | b'\r' => self.c.i += 1,
@@ -2050,11 +2169,22 @@ impl<'a> Shell<'a> {
                     self.heredocs()?;
                 }
             }
-            b'#' => {
-                // A comment only at the start of a word.
-                self.c.line_comment();
+            b'#' if self.word_start(start) => {
+                // Inside backticks the comment ends at the closing backtick:
+                // a shell finds that backtick before it parses the command.
+                if close == Some(b'`') {
+                    while let Some(x) = self.c.peek() {
+                        if x == b'\n' || x == b'`' {
+                            break;
+                        }
+                        self.c.i += 1;
+                    }
+                    self.c.lit(start);
+                } else {
+                    self.c.line_comment();
+                }
             }
-            b')' if close == Some(b')') && depth == 0 => {
+            b')' if close == Some(b')') && depth == 0 && cases == 0 => {
                 self.c.i += 1;
                 self.st.pop();
                 self.out.push(tok(Kind::Punct, start, ")"));
@@ -2070,6 +2200,7 @@ impl<'a> Shell<'a> {
                 self.push(ShFrame::Code {
                     close: Some(b'`'),
                     depth: 0,
+                    cases: 0,
                 })?;
             }
             b'$' if self.c.at(1) == Some(b'(') => {
@@ -2078,6 +2209,7 @@ impl<'a> Shell<'a> {
                 self.push(ShFrame::Code {
                     close: Some(b')'),
                     depth: 0,
+                    cases: 0,
                 })?;
             }
             b';' | b'&' | b'|' | b'<' | b'>' | b'(' | b')' => {
@@ -2104,9 +2236,63 @@ impl<'a> Shell<'a> {
                 }
                 self.out.push(tok(Kind::Punct, start, o));
             }
-            _ => self.word()?,
+            _ => {
+                let n = self.out.len();
+                self.word()?;
+                self.count_case(n);
+            }
         }
         Ok(true)
+    }
+
+    /// `#` at `at` starts a word: at the start of the text or after a blank,
+    /// a line break, `;`, `&` or `|`. Not after `{`, `}`, a closing quote or
+    /// substitution, or a CR, which a shell reads as part of the word.
+    fn word_start(&self, at: usize) -> bool {
+        let bom = if self.c.s.starts_with('\u{feff}') {
+            3
+        } else {
+            0
+        };
+        at <= bom
+            || matches!(
+                self.c.b.get(at - 1),
+                Some(b' ' | b'\t' | b'\n' | b';' | b'&' | b'|')
+            )
+    }
+
+    /// The word just read at index `n` opens or closes a `case` when it is
+    /// the first word of a command.
+    fn count_case(&mut self, n: usize) {
+        let Some(t) = self.out.get(n) else {
+            return;
+        };
+        if t.kind != Kind::Word || t.part {
+            return;
+        }
+        let delta: i32 = match t.value.as_ref() {
+            "case" => 1,
+            "esac" => -1,
+            _ => return,
+        };
+        let command = match n.checked_sub(1).and_then(|k| self.out.get(k)) {
+            None => true,
+            Some(p) => {
+                p.kind == Kind::Punct
+                    || (p.kind == Kind::Word
+                        && matches!(p.value.as_ref(), "then" | "do" | "else" | "elif"))
+            }
+        };
+        if !command {
+            return;
+        }
+        if let Some(ShFrame::Code { cases, .. }) = self.st.last_mut() {
+            *cases = if delta > 0 {
+                cases.saturating_add(1)
+            } else {
+                cases.saturating_sub(1)
+            };
+        }
     }
 
     fn run(mut self) -> Result<Lexed<'a>, LexError> {
@@ -2119,6 +2305,7 @@ impl<'a> Shell<'a> {
                     self.st.push(ShFrame::Code {
                         close: None,
                         depth: 0,
+                        cases: 0,
                     });
                     true
                 }
@@ -2483,6 +2670,101 @@ mod tests {
             bytes as f64 / 1e6 / s,
             worst.0,
             worst.1
+        );
+    }
+
+    /// No literal span of the heuristic reading holds `Q` (D-046).
+    fn q_is_code(lang: Lang, s: &str) -> bool {
+        !lits(lang, s).iter().any(|l| l.contains('Q'))
+    }
+
+    #[test]
+    fn js_regex_decisions_d046() {
+        // A template interpolation starts an expression.
+        assert!(q_is_code(JS, "const t = `${ /}/.test(x) || Q }`;"));
+        assert!(q_is_code(JS, "export default /\"/g; Q; // \""));
+        assert!(q_is_code(JS, "class A {}\n/\"/g; Q; // \""));
+        // A keyword after `.` is a property name: `/` divides.
+        assert!(q_is_code(JS, "a = x.return / 2; s = \"q/\"; Q; f(\"z\");"));
+        // An unclosed block comment is code.
+        assert!(q_is_code(JS, "x = 1;\n/* Q\n"));
+        assert!(!q_is_code(JS, "x = 1;\n/* Q */\n"));
+    }
+
+    #[test]
+    fn js_readings_disagree_where_the_heuristic_is_wrong() {
+        // A labeled block: `/` after its `}` starts a regex, the heuristic
+        // reads a division. The regex reading puts `Q` in code.
+        let s = "x: {}\n/\"/g; Q; // \"";
+        let q = s.find('Q').unwrap();
+        let readings = literal_readings(JS, s).unwrap();
+        assert_eq!(readings.len(), 3);
+        assert!(
+            readings
+                .iter()
+                .any(|r| !r.iter().any(|&(a, b)| a <= q && q < b))
+        );
+        assert_eq!(literal_readings(Lang::Python, "x = 'Q'").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn js_readings_agree_where_the_slash_is_certain() {
+        // A regex after `(` holding a quote: no reading may call it a division.
+        // On one line, a division there would move every later quote.
+        for s in [
+            "const c = s.replace(/\"/g, '\"\"');\nconst t = \"Q\";",
+            "const c = s.replace(/\"/g, \"\"); const t = \"Q\";",
+        ] {
+            let q = s.find('Q').unwrap();
+            for r in literal_readings(JS, s).unwrap() {
+                assert!(r.iter().any(|&(a, b)| a <= q && q < b), "{s}: {r:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn shell_comments_start_words_d046() {
+        let sh = Lang::Shell;
+        assert!(!q_is_code(sh, "echo x # Q\n"));
+        assert!(!q_is_code(sh, "# Q\necho x\n"));
+        assert!(q_is_code(sh, "echo {#; Q\n"));
+        assert!(q_is_code(sh, "echo }#; Q\n"));
+        assert!(q_is_code(sh, "echo $(true)#; Q\n"));
+        assert!(q_is_code(sh, "echo x\r#; Q\n"));
+        // Inside backticks a comment ends at the closing backtick.
+        assert!(q_is_code(sh, "x=`echo hi #`; Q\n"));
+        // A `case` pattern's `)` does not close `$(`.
+        assert!(q_is_code(
+            sh,
+            "x=\"$(case a in a) echo \" #x\"; Q;; esac)\"\n"
+        ));
+        assert!(!q_is_code(sh, "x=\"$(case a in a) echo ok;; esac)\" # Q\n"));
+    }
+
+    #[test]
+    fn shebangs_d046() {
+        assert_eq!(
+            shebang("#!/usr/bin/env python3\n"),
+            Some(Some(Lang::Python))
+        );
+        assert_eq!(shebang("#!/bin/bash\n"), Some(Some(Lang::Shell)));
+        assert_eq!(shebang("#!/usr/bin/perl\n"), Some(None));
+        assert_eq!(shebang("#![forbid(unsafe_code)]\n"), None);
+        assert_eq!(shebang("x = 1\n"), None);
+        assert_eq!(lang("a.js", "#!/usr/bin/env python3\n"), Some(JS));
+        assert_eq!(lang("run", "#!/bin/sh\n"), Some(Lang::Shell));
+    }
+
+    #[test]
+    fn unclosed_braced_escapes_are_linear() {
+        // Quadratic before D-046 (3.6 MB here).
+        let s = format!("'{}'", "\\u{".repeat(1_200_000));
+        let t = std::time::Instant::now();
+        tokens(JS, &s).unwrap();
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(5),
+            "{:?}",
+            t.elapsed()
         );
     }
 }
