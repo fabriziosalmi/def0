@@ -245,12 +245,17 @@ pub struct Repaired {
     /// Bytes of the torn last line that were removed; 0 when the journal was
     /// intact and nothing was changed.
     pub removed_bytes: u64,
+    /// The last line was a complete entry that lacked only its newline: the
+    /// newline was written back and the entry kept (D-047).
+    pub newline_restored: bool,
 }
 
 /// Removes a torn last line (an append that stopped before its newline),
 /// after checking that every complete entry before it verifies, and records
-/// the repair as an `ERROR` entry chained to the last complete one. An intact
-/// journal is left unchanged. The anchors of complete entries stay valid.
+/// the repair as an `ERROR` entry chained to the last complete one. A last
+/// line that is a whole, chained entry missing only its newline is kept and
+/// the newline written back, never dropped (D-047). An intact journal is
+/// left unchanged. The anchors of complete entries stay valid.
 ///
 /// # Errors
 /// A journal that is missing or not a regular file, larger than
@@ -275,6 +280,29 @@ fn repair_with(path: &Path, ts: u64, max: u64) -> Result<Repaired, ScanError> {
         return Ok(Repaired {
             entries: v.entries,
             removed_bytes: 0,
+            newline_restored: false,
+        });
+    }
+    // A complete entry that lost only its newline: dropping it would erase a
+    // verdict, so the newline goes back and the entry stays.
+    let mut whole = buf.clone();
+    whole.push(b'\n');
+    if let Ok(v) = verify_bytes(&whole, None) {
+        file.write_all(b"\n")
+            .and_then(|()| file.sync_data())
+            .map_err(|_| jerr("cannot restore the missing newline"))?;
+        append_locked(
+            &mut file,
+            ts,
+            REPAIR_TARGET,
+            Verdict::Error,
+            &["D0-ERR-000".to_owned()],
+            max,
+        )?;
+        return Ok(Repaired {
+            entries: v.entries,
+            removed_bytes: 0,
+            newline_restored: true,
         });
     }
     let keep = buf.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
@@ -299,6 +327,7 @@ fn repair_with(path: &Path, ts: u64, max: u64) -> Result<Repaired, ScanError> {
     Ok(Repaired {
         entries: v.entries,
         removed_bytes: removed,
+        newline_restored: false,
     })
 }
 
@@ -550,7 +579,8 @@ mod tests {
             r,
             Repaired {
                 entries: 3,
-                removed_bytes: 20
+                removed_bytes: 20,
+                newline_restored: false
             }
         );
         let s = fs::read_to_string(&p).unwrap();
@@ -568,6 +598,34 @@ mod tests {
     }
 
     #[test]
+    fn repair_keeps_a_complete_entry_that_lost_its_newline() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("j.jsonl");
+        three(&p);
+        let intact = fs::read_to_string(&p).unwrap();
+        let head = verify_bytes(intact.as_bytes(), None).unwrap().head;
+        fs::write(&p, intact.strip_suffix('\n').unwrap()).unwrap();
+        assert!(verify(&p, None).is_err());
+
+        let r = repair(&p, 6).unwrap();
+        assert_eq!(
+            r,
+            Repaired {
+                entries: 3,
+                removed_bytes: 0,
+                newline_restored: true
+            }
+        );
+        let s = fs::read_to_string(&p).unwrap();
+        assert!(s.starts_with(&intact), "the last entry is kept whole");
+        let last = s.lines().last().unwrap();
+        assert!(last.contains(REPAIR_TARGET) && last.contains("\"ERROR\""));
+        assert!(last.contains(&format!("\"prev\":\"{head}\"")));
+        // The last entry's own anchor still verifies.
+        assert_eq!(verify(&p, Some(&head)).unwrap().entries, 4);
+    }
+
+    #[test]
     fn repair_of_an_intact_journal_changes_nothing() {
         let t = tempfile::tempdir().unwrap();
         let p = t.path().join("j.jsonl");
@@ -577,7 +635,8 @@ mod tests {
             repair(&p, 9).unwrap(),
             Repaired {
                 entries: 3,
-                removed_bytes: 0
+                removed_bytes: 0,
+                newline_restored: false
             }
         );
         assert_eq!(fs::read(&p).unwrap(), before);
