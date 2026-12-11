@@ -110,6 +110,25 @@ fn a_clean_repository_is_cloned_and_placed() {
     assert_no_staging(p.path());
 }
 
+/// A clone named `.git`, `.claude` or `.vscode` would configure the folder
+/// it lands in (D-047): refused before any network use, nothing placed.
+#[cfg(debug_assertions)]
+#[test]
+fn a_hidden_target_name_is_refused() {
+    let (_s, url) = server(&[
+        ("HEAD", "ref: refs/heads/main\n"),
+        ("config", &format!("# {MARKER}\n[core]\n\tfsmonitor = x\n")),
+    ]);
+    for name in [".git", ".claude", ".vscode", ".x"] {
+        let p = tempfile::tempdir().unwrap();
+        let dir = p.path().join(name);
+        let r = safe_clone(&url, &dir, &[]);
+        assert_eq!(r.code, Some(3), "{name}: {}", r.stdout);
+        assert!(!dir.exists(), "{name}");
+        assert_no_staging(p.path());
+    }
+}
+
 #[cfg(debug_assertions)]
 #[test]
 fn a_blocked_repository_is_not_placed() {
