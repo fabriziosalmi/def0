@@ -1,6 +1,7 @@
 //! `def0 hook claude-pre-tool` end to end (SPEC §15, D-016): the decision is
-//! the JSON on stdout and the exit code is always 0; FLAG asks, BLOCK and ERROR
-//! deny, CLEAN prints nothing; no scanned content or path reaches any output.
+//! the JSON on stdout and the exit code is 0, or 2 when the decision cannot be
+//! written (D-044); FLAG asks, BLOCK and ERROR deny, CLEAN prints nothing; no
+//! scanned content or path reaches any output.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::fs;
@@ -88,7 +89,7 @@ fn run_raw(input: &[u8], args: &[&str], env: &[(&str, &str)]) -> Run {
     assert_eq!(
         out.status.code(),
         Some(0),
-        "hook always exits 0: {}",
+        "a written decision exits 0: {}",
         run.stderr
     );
     assert!(
@@ -1076,6 +1077,118 @@ fn a_panic_is_denied_with_exit_0() {
     // Debug builds only: the hook panics before reading its input.
     let r = run_raw(b"{}", &[], &[("DEF0_TEST_HOOK_PANIC", "1")]);
     assert_error_deny(&r);
+}
+
+// ---- A decision that cannot be written (SPEC §15, D-044) -------------------
+
+const UNWRITTEN: &str = "def0 ERROR: the hook decision could not be written to stdout";
+
+/// Runs a hook whose stdout pipe has no reader: the read end is closed before
+/// the hook starts, so writing the decision meets EPIPE. Returns the exit
+/// code and stderr, and checks no scanned content reached stderr.
+fn run_unread(hook: &str, input: &[u8], env: &[(&str, &str)]) -> (Option<i32>, String) {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_def0"));
+    cmd.args(["hook", hook])
+        .stdin(Stdio::piped())
+        .stdout(writer)
+        .stderr(Stdio::piped());
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let mut child = cmd.spawn().unwrap();
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        let _ = stdin.write_all(input);
+    }
+    let out = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(!stderr.contains(MARKER), "scanned content reached stderr");
+    (out.status.code(), stderr)
+}
+
+fn post_input(content: &str) -> Vec<u8> {
+    serde_json::to_vec(&json!({
+        "session_id": "s", "hook_event_name": "PostToolUse", "cwd": "/w",
+        "tool_name": "Read", "tool_input": {}, "tool_use_id": "t",
+        "tool_response": {"type": "text", "file": {"filePath": "/w/n.md", "content": content,
+            "numLines": 2, "startLine": 1, "totalLines": 2}},
+    }))
+    .unwrap()
+}
+
+#[test]
+fn a_decision_that_cannot_be_written_exits_2() {
+    let d = tempfile::tempdir().unwrap();
+    let write = |content: String| {
+        call(
+            d.path(),
+            "Write",
+            &json!({"file_path": path(d.path(), "AGENTS.md"), "content": content}),
+        )
+    };
+    // BLOCK (deny) and FLAG (ask): exit 2, which Claude Code blocks on.
+    for input in [write(bidi_text()), write(injected_agents())] {
+        let (code, stderr) = run_unread("claude-pre-tool", &input, &[]);
+        assert_eq!(code, Some(2), "{stderr}");
+        assert!(stderr.contains(UNWRITTEN), "{stderr}");
+    }
+    // The post-tool hook: an output that should be withheld.
+    let (code, stderr) = run_unread("claude-post-tool", &post_input(&bidi_text()), &[]);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(stderr.contains(UNWRITTEN), "{stderr}");
+    // A panic whose fail-closed answer cannot be printed.
+    for hook in ["claude-pre-tool", "claude-post-tool"] {
+        let (code, stderr) = run_unread(hook, b"{}", &[("DEF0_TEST_HOOK_PANIC", "1")]);
+        assert_eq!(code, Some(2), "{hook}: {stderr}");
+        assert!(stderr.contains(UNWRITTEN), "{hook}: {stderr}");
+    }
+}
+
+#[test]
+fn a_clean_decision_needs_no_stdout() {
+    let d = tempfile::tempdir().unwrap();
+    let clean = call(
+        d.path(),
+        "Write",
+        &json!({"file_path": path(d.path(), "a.md"), "content": "hi"}),
+    );
+    let (code, stderr) = run_unread("claude-pre-tool", &clean, &[]);
+    assert_eq!(
+        code,
+        Some(0),
+        "CLEAN prints nothing, so nothing can fail: {stderr}"
+    );
+    let (code, stderr) = run_unread("claude-post-tool", &post_input("hi\n"), &[]);
+    assert_eq!(code, Some(0), "{stderr}");
+}
+
+/// A full device (Linux only: macOS has no /dev/full).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_stdout_exits_2() {
+    let d = tempfile::tempdir().unwrap();
+    let input = call(
+        d.path(),
+        "Write",
+        &json!({"file_path": path(d.path(), "a.md"), "content": bidi_text()}),
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_def0"))
+        .args(["hook", "claude-pre-tool"])
+        .stdin(Stdio::piped())
+        .stdout(fs::File::create("/dev/full").unwrap())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        let _ = stdin.write_all(&input);
+    }
+    let out = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains(UNWRITTEN), "{stderr}");
 }
 
 // ---- Journal --------------------------------------------------------------

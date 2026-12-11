@@ -72,11 +72,13 @@ enum Cmd {
 
 #[derive(Subcommand)]
 enum HookCmd {
-    /// Claude Code PreToolUse hook. Always exits 0: the decision is the JSON
-    /// on stdout (nothing for CLEAN, `ask` for FLAG, `deny` otherwise).
+    /// Claude Code PreToolUse hook. Exits 0: the decision is the JSON on
+    /// stdout (nothing for CLEAN, `ask` for FLAG, `deny` otherwise). Exits 2
+    /// when that decision cannot be written (SPEC §15, D-044).
     ClaudePreTool(HookArgs),
-    /// Claude Code PostToolUse hook. Always exits 0: nothing for CLEAN, a
-    /// warning for FLAG, the output withheld and the turn ended otherwise.
+    /// Claude Code PostToolUse hook. Exits 0: nothing for CLEAN, a warning
+    /// for FLAG, the output withheld and the turn ended otherwise. Exits 2
+    /// when that decision cannot be written (SPEC §17.1, D-044).
     ClaudePostTool(HookArgs),
 }
 
@@ -584,12 +586,31 @@ const NO_HOOK: u8 = 0;
 const PRE_HOOK: u8 = 1;
 const POST_HOOK: u8 = 2;
 
-fn print_decision(decision: &Decision) {
-    if let Some(v) = render(decision) {
-        // A write failure leaves no output; the hook's `onFailure: block`
-        // is the backstop for that case (SPEC §15, D-019).
-        let _ = writeln!(std::io::stdout().lock(), "{v}");
-    }
+/// Exit code of a hook whose decision could not be written: Claude Code
+/// blocks a tool call on exit 2 whatever `onFailure` says (SPEC §15, D-044).
+const HOOK_UNWRITTEN_EXIT: i32 = Verdict::Block.exit_code() as i32;
+const HOOK_UNWRITTEN_MSG: &str = "def0 ERROR: the hook decision could not be written to stdout";
+
+/// Writes one decision line to stdout and flushes it. `false` when it did
+/// not reach the reader: a pipe nobody reads (EPIPE, since Rust ignores
+/// SIGPIPE) or a full device. A stdout closed before exec is not seen: the
+/// Rust runtime reopens it on /dev/null at startup.
+fn write_line(line: &impl std::fmt::Display) -> bool {
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{line}").is_ok() && out.flush().is_ok()
+}
+
+/// The fail-closed answer when the decision did not reach the agent: the
+/// verdict whose exit code is [`HOOK_UNWRITTEN_EXIT`]. stderr may be closed
+/// too, so its write result is ignored.
+fn hook_unwritten() -> Verdict {
+    let _ = writeln!(std::io::stderr(), "{HOOK_UNWRITTEN_MSG}");
+    Verdict::Block
+}
+
+/// `false` when there was a decision to print and it could not be written.
+fn print_decision(decision: &Decision) -> bool {
+    render(decision).is_none_or(|v| write_line(&v))
 }
 
 fn run_hook_claude(args: &HookArgs) -> Verdict {
@@ -637,14 +658,16 @@ fn run_hook_claude(args: &HookArgs) -> Verdict {
                 Decision::Deny("def0 ERROR: the incident journal cannot be written".to_owned());
         }
     }
-    print_decision(&decision);
-    Verdict::Clean
+    if print_decision(&decision) {
+        Verdict::Clean
+    } else {
+        hook_unwritten()
+    }
 }
 
-fn print_post_decision(decision: &PostDecision) {
-    if let Some(v) = render_post(decision) {
-        let _ = writeln!(std::io::stdout().lock(), "{v}");
-    }
+/// `false` when there was a decision to print and it could not be written.
+fn print_post_decision(decision: &PostDecision) -> bool {
+    render_post(decision).is_none_or(|v| write_line(&v))
 }
 
 /// Reads the hook input from stdin, capped (SPEC §15).
@@ -697,8 +720,11 @@ fn run_hook_claude_post(args: &HookArgs) -> Verdict {
             };
         }
     }
-    print_post_decision(&decision);
-    Verdict::Clean
+    if print_post_decision(&decision) {
+        Verdict::Clean
+    } else {
+        hook_unwritten()
+    }
 }
 
 /// The journal step of a placing command: it runs before the tree is placed,
@@ -887,23 +913,26 @@ fn main() -> ExitCode {
     // A panic is a scanner failure: exit 3, never 101 (SPEC §2).
     // The panic payload can quote scanned content (a str slicing message does):
     // print only where in def0's own source it happened (SPEC §6).
+    // `eprintln!` would panic again on a closed stderr and abort: write and
+    // ignore the result, the exit code carries the outcome.
     std::panic::set_hook(Box::new(|info| {
-        match info.location() {
-            Some(l) => eprintln!("def0: internal error at {}:{}", l.file(), l.line()),
-            None => eprintln!("def0: internal error"),
-        }
-        match HOOK_MODE.load(Ordering::SeqCst) {
-            PRE_HOOK => {
-                print_decision(&Decision::Deny("def0 ERROR: internal error".to_owned()));
-                std::process::exit(0);
-            }
+        let mut err = std::io::stderr();
+        let _ = match info.location() {
+            Some(l) => writeln!(err, "def0: internal error at {}:{}", l.file(), l.line()),
+            None => writeln!(err, "def0: internal error"),
+        };
+        let written = match HOOK_MODE.load(Ordering::SeqCst) {
+            PRE_HOOK => print_decision(&Decision::Deny("def0 ERROR: internal error".to_owned())),
             POST_HOOK => {
-                print_post_decision(&PostDecision::Stop("def0 ERROR: internal error".to_owned()));
-                std::process::exit(0);
+                print_post_decision(&PostDecision::Stop("def0 ERROR: internal error".to_owned()))
             }
-            _ => {}
+            _ => std::process::exit(i32::from(Verdict::Error.exit_code())),
+        };
+        if written {
+            std::process::exit(0);
         }
-        std::process::exit(i32::from(Verdict::Error.exit_code()));
+        let _ = writeln!(err, "{HOOK_UNWRITTEN_MSG}");
+        std::process::exit(HOOK_UNWRITTEN_EXIT);
     }));
 
     let cli = match Cli::try_parse() {
