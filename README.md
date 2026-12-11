@@ -58,7 +58,7 @@ def0 safe-clone https://host/org/repo DIR  # clone into staging, scan, place at 
 def0 code-safe DIR                         # scan a folder, open it in the editor only if it passes
 ```
 
-Every scan takes `--format text|json|sarif`, `--policy FILE` and `--journal FILE`, which appends results that are not CLEAN to a hash-chained incident journal (`def0 journal verify FILE`). A policy inside the scanned tree is never loaded on its own: in CI it comes from the base commit.
+Every scan takes `--format text|json|sarif`, `--policy FILE` and `--journal FILE`, which appends results that are not CLEAN to a hash-chained incident journal (`def0 journal verify FILE`). An append interrupted before its newline leaves a torn last line that makes the journal fail closed; `def0 journal repair FILE` removes it after checking every complete entry and records the repair in the journal. A journal stops at 256 MiB: verify it, keep its head hash and start a new file. A policy inside the scanned tree is never loaded on its own: in CI it comes from the base commit.
 
 Network is used only by `scan-pr`, `audit-fleet`, and the clone of `safe-clone` and `safe-pr`, and only to `github.com`, `api.github.com`, or the clone's HTTPS host. `scan-pr` and `audit-fleet` read the token from `GH_TOKEN` or `GITHUB_TOKEN`.
 
@@ -81,7 +81,7 @@ For Claude Code, in `~/.claude/settings.json`:
 }
 ```
 
-The pre-tool hook asks on FLAG and denies BLOCK and ERROR. The post-tool hook warns on FLAG; on BLOCK or ERROR it withholds the output and ends the turn. For a tool that failed, Claude Code accepts only a warning: the error text is not replaced and the turn goes on.
+The pre-tool hook asks on FLAG and denies BLOCK and ERROR. The post-tool hook warns on FLAG; on BLOCK or ERROR it withholds the output and ends the turn. For a tool that failed, Claude Code accepts only a warning: the error text is not replaced and the turn goes on. A hook whose decision cannot be written to stdout exits 2, the code Claude Code blocks on.
 
 `def0 mcp --root DIR` is a read-only MCP server over stdio with `scan_path`, `scan_diff` and `scan_text`, confined to `DIR`.
 
