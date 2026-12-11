@@ -282,6 +282,123 @@ fn rt10_fifo_policy_and_journal_exit_3_without_hanging() {
     assert_eq!(def0_deadline(&["journal", "verify", s(&fifo)], 5), Some(3));
 }
 
+#[test]
+fn a_torn_journal_fails_closed_until_repaired() {
+    let t = tempfile::tempdir().unwrap();
+    let j = t.path().join("journal.jsonl");
+    let tree = fixture("tree/benign");
+    let bad = fixture("policy/hostile_unknown_key.toml");
+    let journaled = || {
+        code(&def0(&[
+            "scan",
+            s(&tree),
+            "--policy",
+            s(&bad),
+            "--journal",
+            s(&j),
+        ]))
+    };
+    assert_eq!(journaled(), 3);
+    assert_eq!(journaled(), 3);
+    // An append killed before its newline.
+    let intact = fs::read_to_string(&j).unwrap();
+    fs::write(&j, format!("{intact}{{\"v\":1,\"ts\":9,\"tar")).unwrap();
+    assert_eq!(code(&def0(&["journal", "verify", s(&j)])), 3);
+
+    let o = def0(&["journal", "repair", s(&j)]);
+    assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        out.contains("2 complete entries kept") && out.contains("18 bytes"),
+        "{out}"
+    );
+    let o = def0(&["journal", "verify", s(&j)]);
+    assert_eq!(code(&o), 0);
+    assert!(String::from_utf8_lossy(&o.stdout).contains("3 entries"));
+    assert!(fs::read_to_string(&j).unwrap().starts_with(&intact));
+    // Appends resume; a second repair finds nothing to do.
+    assert_eq!(journaled(), 3);
+    assert_eq!(code(&def0(&["journal", "verify", s(&j)])), 0);
+    let o = def0(&["journal", "repair", s(&j)]);
+    assert_eq!(code(&o), 0);
+    assert!(String::from_utf8_lossy(&o.stdout).contains("nothing to repair (4 entries)"));
+}
+
+/// An append cut short is rolled back: a file size limit (RLIMIT_FSIZE,
+/// SIGXFSZ ignored) makes the write stop part way with EFBIG.
+#[cfg(unix)]
+#[test]
+fn a_failed_append_leaves_the_journal_as_it_was() {
+    const LIMIT_KIB: u64 = 2;
+    let t = tempfile::tempdir().unwrap();
+    let j = t.path().join("journal.jsonl");
+    let tree = fixture("tree/benign");
+    let bad = fixture("policy/hostile_unknown_key.toml");
+    let args = ["scan", s(&tree), "--policy", s(&bad), "--journal", s(&j)];
+    // Fill the journal until one more entry would cross the limit.
+    let mut size = 0;
+    loop {
+        assert_eq!(code(&def0(&args)), 3);
+        let next = fs::metadata(&j).unwrap().len();
+        let entry = next - size;
+        size = next;
+        if size + entry > LIMIT_KIB * 1024 {
+            break;
+        }
+    }
+    assert!(
+        size < LIMIT_KIB * 1024,
+        "the setup must leave room for a partial write"
+    );
+    let before = fs::read(&j).unwrap();
+    // bash outside POSIX mode counts `ulimit -f` in KiB.
+    let o = Command::new("bash")
+        .arg("-c")
+        .arg(format!(
+            "trap '' XFSZ; ulimit -f {LIMIT_KIB}; exec \"$0\" \"$@\""
+        ))
+        .arg(env!("CARGO_BIN_EXE_def0"))
+        .args(args)
+        .output()
+        .unwrap();
+    assert_eq!(code(&o), 3);
+    assert_eq!(
+        fs::read(&j).unwrap(),
+        before,
+        "the partial line was not rolled back"
+    );
+    assert_eq!(code(&def0(&["journal", "verify", s(&j)])), 0);
+}
+
+#[test]
+fn journal_repair_refuses_tampering_and_missing_files() {
+    let t = tempfile::tempdir().unwrap();
+    let j = t.path().join("journal.jsonl");
+    let bad = fixture("policy/hostile_unknown_key.toml");
+    for _ in 0..2 {
+        def0(&[
+            "scan",
+            s(&fixture("tree/benign")),
+            "--policy",
+            s(&bad),
+            "--journal",
+            s(&j),
+        ]);
+    }
+    let text = fs::read_to_string(&j).unwrap();
+    let edited = format!("{}{{\"v\":1", text.replacen("\"ERROR\"", "\"FLAG\"", 1));
+    fs::write(&j, &edited).unwrap();
+    assert_eq!(code(&def0(&["journal", "repair", s(&j)])), 3);
+    assert_eq!(
+        fs::read_to_string(&j).unwrap(),
+        edited,
+        "a refused repair writes nothing"
+    );
+    let missing = t.path().join("missing.jsonl");
+    assert_eq!(code(&def0(&["journal", "repair", s(&missing)])), 3);
+    assert!(!missing.exists());
+}
+
 // RT-11: an ERROR caused by the verdict file was never journaled.
 #[test]
 fn rt11_verdict_file_errors_are_journaled() {

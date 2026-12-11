@@ -165,6 +165,10 @@ enum JournalCmd {
         #[arg(long)]
         anchor: Option<String>,
     },
+    /// Remove a torn last line left by an interrupted append, after checking
+    /// every complete entry, and record the repair as an ERROR entry. Exit 0
+    /// when repaired or intact, 3 otherwise (SPEC §10).
+    Repair { file: PathBuf },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -856,6 +860,29 @@ fn run_journal_verify(file: &Path, anchor: Option<&str>) -> Verdict {
     }
 }
 
+fn run_journal_repair(file: &Path) -> Verdict {
+    match journal::repair(file, unix_now()) {
+        Ok(r) if r.removed_bytes == 0 => {
+            println!(
+                "def0: journal intact, nothing to repair ({} entries)",
+                r.entries
+            );
+            Verdict::Clean
+        }
+        Ok(r) => {
+            println!(
+                "def0: journal repaired: {} complete entries kept, a torn last line of {} bytes removed, the repair recorded as an ERROR entry",
+                r.entries, r.removed_bytes
+            );
+            Verdict::Clean
+        }
+        Err(e) => {
+            eprintln!("def0: journal repair refused: {e}");
+            Verdict::Error
+        }
+    }
+}
+
 fn main() -> ExitCode {
     // A panic is a scanner failure: exit 3, never 101 (SPEC §2).
     // The panic payload can quote scanned content (a str slicing message does):
@@ -906,6 +933,9 @@ fn main() -> ExitCode {
         Cmd::Journal {
             cmd: JournalCmd::Verify { file, anchor },
         } => run_journal_verify(file, anchor.as_deref()),
+        Cmd::Journal {
+            cmd: JournalCmd::Repair { file },
+        } => run_journal_repair(file),
         Cmd::Hook {
             cmd: HookCmd::ClaudePreTool(args),
         } => run_hook_claude(args),

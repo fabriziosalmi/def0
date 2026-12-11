@@ -14,8 +14,11 @@ use crate::sanitize::{DEFAULT_MAX_CHARS, is_sanitized, sanitize_for_agent};
 
 /// `prev` of the first entry.
 pub const GENESIS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
-/// Largest journal `verify` will read.
+/// Largest journal `verify` will read, and so the largest `append` will
+/// grow (SPEC §10): an append that would pass it is refused.
 pub const MAX_JOURNAL_BYTES: u64 = 256 * 1024 * 1024;
+/// Target of the entry `repair` appends.
+pub const REPAIR_TARGET: &str = "def0-journal-repair";
 /// Largest single entry line accepted.
 const MAX_LINE_BYTES: u64 = 64 * 1024;
 
@@ -94,7 +97,7 @@ fn last_entry(file: &mut File) -> Result<(String, u64), ScanError> {
         .map_err(|_| jerr("cannot read journal"))?;
     let Some(body) = tail.strip_suffix(b"\n") else {
         return Err(jerr(
-            "journal does not end with a newline: truncated or tampered",
+            "journal does not end with a newline: truncated or tampered (see `def0 journal repair`)",
         ));
     };
     let line = match body.iter().rposition(|&b| b == b'\n') {
@@ -138,13 +141,32 @@ fn check_semantics(e: &Entry, prev_ts: u64) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Opens the journal for reading and appending, under an exclusive lock
+/// released when the file is dropped.
+fn open_locked(path: &Path, create: bool) -> Result<File, ScanError> {
+    match fs::metadata(path) {
+        Ok(meta) if !meta.is_file() => return Err(jerr("journal path is not a regular file")),
+        Err(_) if !create => return Err(jerr("journal path is not a regular file")),
+        _ => {}
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .append(true)
+        .create(create)
+        .open(path)
+        .map_err(|_| jerr("cannot open journal"))?;
+    file.lock().map_err(|_| jerr("cannot lock journal"))?;
+    Ok(file)
+}
+
 /// Appends one entry under an exclusive lock, chained to the previous one.
 /// The stored timestamp never goes below the previous entry's, so the
 /// journal stays ordered even when concurrent writers race for the lock.
 ///
 /// # Errors
 /// Any I/O error, a journal path that is not a regular file, a journal whose
-/// last entry cannot be read, invalid rule ids, or a lock failure.
+/// last entry cannot be read, invalid rule ids, a lock failure, or a journal
+/// that the entry would grow past [`MAX_JOURNAL_BYTES`].
 pub fn append(
     path: &Path,
     ts: u64,
@@ -152,19 +174,26 @@ pub fn append(
     verdict: Verdict,
     rule_ids: &[String],
 ) -> Result<(), ScanError> {
-    if let Ok(meta) = fs::metadata(path)
-        && !meta.is_file()
-    {
-        return Err(jerr("journal path is not a regular file"));
-    }
-    let mut file = OpenOptions::new()
-        .read(true)
-        .append(true)
-        .create(true)
-        .open(path)
-        .map_err(|_| jerr("cannot open journal"))?;
-    file.lock().map_err(|_| jerr("cannot lock journal"))?;
-    let (prev, prev_ts) = last_entry(&mut file)?;
+    let mut file = open_locked(path, true)?;
+    append_locked(&mut file, ts, target, verdict, rule_ids, MAX_JOURNAL_BYTES)
+}
+
+/// [`append`] on a file already open and locked. The file never grows past
+/// `max`, and a failed write or sync cuts it back to its length before the
+/// call, so a failing append does not leave a torn line behind.
+fn append_locked(
+    file: &mut File,
+    ts: u64,
+    target: &str,
+    verdict: Verdict,
+    rule_ids: &[String],
+    max: u64,
+) -> Result<(), ScanError> {
+    let len = file
+        .metadata()
+        .map_err(|_| jerr("cannot stat journal"))?
+        .len();
+    let (prev, prev_ts) = last_entry(file)?;
     let entry = {
         let target = sanitize_for_agent(target, DEFAULT_MAX_CHARS);
         let ts = ts.max(prev_ts);
@@ -191,11 +220,86 @@ pub fn append(
     let mut line =
         serde_json::to_vec(&entry).map_err(|_| jerr("cannot serialize journal entry"))?;
     line.push(b'\n');
-    file.write_all(&line)
-        .map_err(|_| jerr("cannot write journal"))?;
-    file.sync_data().map_err(|_| jerr("cannot sync journal"))?;
-    // The lock is released when `file` is dropped.
-    Ok(())
+    if len.saturating_add(line.len() as u64) > max {
+        return Err(jerr(
+            "journal is full: verify it, keep its head hash and start a new one (SPEC §10)",
+        ));
+    }
+    let written = file
+        .write_all(&line)
+        .map_err(|_| jerr("cannot write journal"))
+        .and_then(|()| file.sync_data().map_err(|_| jerr("cannot sync journal")));
+    if written.is_err() {
+        // Best effort: when the cut fails too, the next append reports the
+        // torn line and `repair` removes it.
+        let _ = file.set_len(len).and_then(|()| file.sync_data());
+    }
+    written
+}
+
+/// Result of a successful [`repair`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Repaired {
+    /// Complete entries kept, not counting the repair entry.
+    pub entries: u64,
+    /// Bytes of the torn last line that were removed; 0 when the journal was
+    /// intact and nothing was changed.
+    pub removed_bytes: u64,
+}
+
+/// Removes a torn last line (an append that stopped before its newline),
+/// after checking that every complete entry before it verifies, and records
+/// the repair as an `ERROR` entry chained to the last complete one. An intact
+/// journal is left unchanged. The anchors of complete entries stay valid.
+///
+/// # Errors
+/// A journal that is missing or not a regular file, larger than
+/// [`MAX_JOURNAL_BYTES`], whose complete entries do not verify, whose torn
+/// tail is longer than one entry can be, or any I/O or lock failure.
+pub fn repair(path: &Path, ts: u64) -> Result<Repaired, ScanError> {
+    repair_with(path, ts, MAX_JOURNAL_BYTES)
+}
+
+fn repair_with(path: &Path, ts: u64, max: u64) -> Result<Repaired, ScanError> {
+    let mut file = open_locked(path, false)?;
+    let mut buf = Vec::new();
+    (&mut file)
+        .take(max + 1)
+        .read_to_end(&mut buf)
+        .map_err(|_| jerr("cannot read journal"))?;
+    if buf.len() as u64 > max {
+        return Err(jerr("journal too large to repair"));
+    }
+    if buf.is_empty() || buf.ends_with(b"\n") {
+        let v = verify_bytes(&buf, None)?;
+        return Ok(Repaired {
+            entries: v.entries,
+            removed_bytes: 0,
+        });
+    }
+    let keep = buf.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+    let removed = (buf.len() - keep) as u64;
+    if removed > MAX_LINE_BYTES {
+        return Err(jerr(
+            "journal tail is longer than one entry: not a torn append",
+        ));
+    }
+    let v = verify_bytes(&buf[..keep], None)?;
+    file.set_len(keep as u64)
+        .and_then(|()| file.sync_data())
+        .map_err(|_| jerr("cannot cut the torn line"))?;
+    append_locked(
+        &mut file,
+        ts,
+        REPAIR_TARGET,
+        Verdict::Error,
+        &["D0-ERR-000".to_owned()],
+        max,
+    )?;
+    Ok(Repaired {
+        entries: v.entries,
+        removed_bytes: removed,
+    })
 }
 
 /// Result of a successful [`verify`].
@@ -226,6 +330,11 @@ pub fn verify(path: &Path, anchor: Option<&str>) -> Result<Verified, ScanError> 
     if buf.len() as u64 > MAX_JOURNAL_BYTES {
         return Err(jerr("journal too large to verify"));
     }
+    verify_bytes(&buf, anchor)
+}
+
+/// [`verify`] on the journal's bytes.
+fn verify_bytes(buf: &[u8], anchor: Option<&str>) -> Result<Verified, ScanError> {
     let mut prev = GENESIS.to_owned();
     let mut prev_ts = 0u64;
     let mut count = 0u64;
@@ -233,7 +342,7 @@ pub fn verify(path: &Path, anchor: Option<&str>) -> Result<Verified, ScanError> 
     if !buf.is_empty() {
         let Some(body) = buf.strip_suffix(b"\n") else {
             return Err(jerr(
-                "journal does not end with a newline: truncated or tampered",
+                "journal does not end with a newline: truncated or tampered (see `def0 journal repair`)",
             ));
         };
         for (i, line) in body.split(|&b| b == b'\n').enumerate() {
@@ -415,5 +524,116 @@ mod tests {
             }
         });
         assert_eq!(verify(&p, None).unwrap().entries, 200);
+    }
+
+    /// Three entries followed by the first `cut` bytes of a fourth, as a
+    /// killed append leaves them.
+    fn torn(p: &Path, cut: usize) -> String {
+        three(p);
+        let intact = fs::read_to_string(p).unwrap();
+        let fourth = r#"{"v":1,"ts":4,"target":"repo-d","verdict":"FLAG","rule_ids":[],"prev":"#;
+        fs::write(p, format!("{intact}{}", &fourth[..cut])).unwrap();
+        intact
+    }
+
+    #[test]
+    fn repair_removes_a_torn_line_and_records_itself() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("j.jsonl");
+        let intact = torn(&p, 20);
+        let head = verify_bytes(intact.as_bytes(), None).unwrap().head;
+        assert!(append(&p, 5, "x", Verdict::Flag, &[]).is_err());
+        assert!(verify(&p, None).is_err());
+
+        let r = repair(&p, 6).unwrap();
+        assert_eq!(
+            r,
+            Repaired {
+                entries: 3,
+                removed_bytes: 20
+            }
+        );
+        let s = fs::read_to_string(&p).unwrap();
+        assert!(
+            s.starts_with(&intact),
+            "complete entries are kept as they were"
+        );
+        let last = s.lines().last().unwrap();
+        assert!(last.contains(REPAIR_TARGET) && last.contains("\"ERROR\""));
+        assert!(last.contains(&format!("\"prev\":\"{head}\"")));
+        // Anchors taken before the repair still verify, and appends resume.
+        assert_eq!(verify(&p, Some(&head)).unwrap().entries, 4);
+        append(&p, 7, "y", Verdict::Flag, &[]).unwrap();
+        assert_eq!(verify(&p, Some(&head)).unwrap().entries, 5);
+    }
+
+    #[test]
+    fn repair_of_an_intact_journal_changes_nothing() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("j.jsonl");
+        three(&p);
+        let before = fs::read(&p).unwrap();
+        assert_eq!(
+            repair(&p, 9).unwrap(),
+            Repaired {
+                entries: 3,
+                removed_bytes: 0
+            }
+        );
+        assert_eq!(fs::read(&p).unwrap(), before);
+    }
+
+    #[test]
+    fn repair_refuses_tampering_and_leaves_the_file_alone() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("j.jsonl");
+        // A torn tail after an edited entry: the edit is not repairable.
+        torn(&p, 20);
+        let s = fs::read_to_string(&p).unwrap();
+        fs::write(&p, s.replacen("\"BLOCK\"", "\"FLAG\"", 1)).unwrap();
+        let before = fs::read(&p).unwrap();
+        assert_eq!(repair(&p, 9).unwrap_err().kind(), ErrorKind::Journal);
+        assert_eq!(fs::read(&p).unwrap(), before);
+        // An intact but tampered journal is refused too.
+        three(&t.path().join("k.jsonl"));
+        let k = t.path().join("k.jsonl");
+        let s = fs::read_to_string(&k).unwrap();
+        fs::write(&k, s.replacen("\"BLOCK\"", "\"FLAG\"", 1)).unwrap();
+        assert!(repair(&k, 9).is_err());
+        // A tail longer than any entry is not a torn append.
+        let l = t.path().join("l.jsonl");
+        three(&l);
+        let mut s = fs::read(&l).unwrap();
+        s.extend(std::iter::repeat_n(b'x', 64 * 1024 + 1));
+        fs::write(&l, &s).unwrap();
+        assert!(repair(&l, 9).is_err());
+        assert_eq!(fs::read(&l).unwrap(), s);
+        // A missing journal is an error, not a new file.
+        let m = t.path().join("m.jsonl");
+        assert!(repair(&m, 9).is_err());
+        assert!(!m.exists());
+    }
+
+    #[test]
+    fn append_refuses_to_grow_a_journal_past_the_cap() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("j.jsonl");
+        three(&p);
+        let before = fs::read(&p).unwrap();
+        let len = before.len() as u64;
+        let mut f = open_locked(&p, false).unwrap();
+        let e = append_locked(&mut f, 4, "x", Verdict::Flag, &[], len + 50).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::Journal);
+        drop(f);
+        assert_eq!(
+            fs::read(&p).unwrap(),
+            before,
+            "a refused append writes nothing"
+        );
+        // Below the cap the same append goes through.
+        let mut f = open_locked(&p, false).unwrap();
+        append_locked(&mut f, 4, "x", Verdict::Flag, &[], len + 4096).unwrap();
+        drop(f);
+        assert_eq!(verify(&p, None).unwrap().entries, 4);
     }
 }
