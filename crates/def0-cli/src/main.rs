@@ -888,6 +888,13 @@ fn run_journal_verify(file: &Path, anchor: Option<&str>) -> Verdict {
 
 fn run_journal_repair(file: &Path) -> Verdict {
     match journal::repair(file, unix_now()) {
+        Ok(r) if r.newline_restored => {
+            println!(
+                "def0: journal repaired: {} complete entries kept, the newline missing after the last one written back, the repair recorded as an ERROR entry",
+                r.entries
+            );
+            Verdict::Clean
+        }
         Ok(r) if r.removed_bytes == 0 => {
             println!(
                 "def0: journal intact, nothing to repair ({} entries)",
