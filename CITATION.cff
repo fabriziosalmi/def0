@@ -10,8 +10,8 @@ authors:
 repository-code: "https://github.com/fabriziosalmi/def0"
 url: "https://github.com/fabriziosalmi/def0"
 license: "MIT"
-version: "0.1.1"
-date-released: "2026-12-11"
+version: "0.1.2"
+date-released: "2026-12-12"
 keywords:
   - "supply-chain-security"
   - "static-analysis"
