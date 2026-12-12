@@ -38,7 +38,8 @@ impl Rule for Disguised {
     }
 }
 
-/// D0-BYTE-007: any other committed executable or archive.
+/// D0-BYTE-007: any other executable or archive. The rule sees a file, not
+/// whether git tracks it, so the message does not say (D-049).
 pub struct Blob;
 
 impl Rule for Blob {
@@ -50,7 +51,7 @@ impl Rule for Blob {
                 Level::Flag,
                 file,
                 (0, 0),
-                "Committed executable or archive: its content cannot be reviewed as text. Verify where it comes from.",
+                "Executable or archive: its content cannot be reviewed as text. Verify where it comes from.",
             );
         }
         Ok(())

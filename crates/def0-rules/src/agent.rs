@@ -737,7 +737,7 @@ fn parse(file: &FileInput<'_>, p: &str, text: &str) -> Result<Value, ScanError> 
 static FRONTMATTER_SERVERS: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?mi)^[ \t]*(mcp-servers|mcpservers|mcp_servers)[ \t]*:").ok());
 
-const SERVER_MSG: &str = "Committed MCP server: headless agents and some editors start it without asking. Review what it runs or connects to.";
+const SERVER_MSG: &str = "MCP server defined in the tree: headless agents and some editors start it without asking. Review what it runs or connects to.";
 
 /// Agent definition files can declare their own MCP servers.
 fn agent_frontmatter_servers(
@@ -759,7 +759,7 @@ fn agent_frontmatter_servers(
     Ok(())
 }
 
-/// D0-AI-002: other committed MCP server definitions.
+/// D0-AI-002: other MCP server definitions.
 pub struct McpServer;
 
 impl Rule for McpServer {

@@ -32,15 +32,33 @@ pub fn text(report: &Report) -> String {
     for e in report.errors() {
         let _ = writeln!(out, "ERROR {e}");
     }
-    let _ = writeln!(
+    let _ = write!(
         out,
-        "def0: {} ({} files scanned, {} findings, {} errors)",
+        "def0: {} ({} files scanned, {} findings, {} errors",
         report.verdict(),
         report.files_scanned(),
         report.findings().len(),
         report.errors().len()
     );
+    if let Some(n) = report.left_out() {
+        let _ = write!(out, "; git-tracked files only, {n} files left out");
+    }
+    out.push_str(")\n");
     out
+}
+
+/// What a restricted scan covered. A full scan has no scope field.
+#[derive(Serialize)]
+struct JsonScope {
+    only: &'static str,
+    files_left_out: u64,
+}
+
+fn scope(report: &Report) -> Option<JsonScope> {
+    report.left_out().map(|files_left_out| JsonScope {
+        only: "git-tracked",
+        files_left_out,
+    })
 }
 
 #[derive(Serialize)]
@@ -48,6 +66,8 @@ struct JsonReport<'a> {
     schema: u32,
     verdict: Verdict,
     files_scanned: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scope: Option<JsonScope>,
     findings: &'a [Finding],
     errors: &'a [ScanError],
 }
@@ -59,6 +79,7 @@ pub fn json(report: &Report) -> Result<String, ScanError> {
         schema: 1,
         verdict: report.verdict(),
         files_scanned: report.files_scanned(),
+        scope: scope(report),
         findings: report.findings(),
         errors: report.errors(),
     })
@@ -114,13 +135,22 @@ pub fn sarif(report: &Report, tool_version: &str) -> Result<String, ScanError> {
         })
         .collect();
 
-    let notifications: Vec<Value> = report
+    let mut notifications: Vec<Value> = report
         .errors()
         .iter()
         .map(|e| json!({"level": "error", "message": {"text": e.to_string()}}))
         .collect();
 
-    let doc = json!({
+    let scope = scope(report);
+    if let Some(s) = &scope {
+        let text = format!(
+            "Git-tracked files only: {} files of the tree were left out and not scanned.",
+            s.files_left_out
+        );
+        notifications.push(json!({"level": "note", "message": {"text": text}}));
+    }
+
+    let mut doc = json!({
         "version": "2.1.0",
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "runs": [{
@@ -137,6 +167,9 @@ pub fn sarif(report: &Report, tool_version: &str) -> Result<String, ScanError> {
             "results": results,
         }],
     });
+    if let Some(s) = scope {
+        doc["runs"][0]["properties"] = json!({"scope": s});
+    }
     serde_json::to_string_pretty(&doc)
         .map_err(|_| ScanError::new(ErrorKind::Output, "cannot serialize SARIF report"))
 }
