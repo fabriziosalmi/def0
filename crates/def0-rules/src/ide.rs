@@ -610,7 +610,7 @@ impl Rule for VsCodeSettings {
 
 // ---------------------------------------------------------------- D0-IDE-006
 
-/// D0-IDE-006: a committed direnv file.
+/// D0-IDE-006: a direnv file.
 pub struct Envrc;
 
 impl Rule for Envrc {
@@ -622,7 +622,7 @@ impl Rule for Envrc {
                 Level::Flag,
                 file,
                 (0, 0),
-                "Committed .envrc: direnv runs it on cd once allowed. Review it before running direnv allow.",
+                "An .envrc file: direnv runs it on cd once allowed. Review it before running direnv allow.",
             );
         }
         Ok(())

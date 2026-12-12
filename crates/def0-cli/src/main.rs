@@ -184,6 +184,12 @@ enum Format {
 struct ScanArgs {
     /// Directory to scan.
     path: PathBuf,
+    /// Scan only the files the git index tracks, as they are on disk, and
+    /// say how many were left out. For a gate on your own checkout: PATH must
+    /// be the top directory of its work tree. Without it every file is
+    /// scanned, ignored and untracked ones included (SPEC §16).
+    #[arg(long, conflicts_with = "verdict_out")]
+    tracked_only: bool,
     /// Policy file. Without it the embedded default policy applies; a policy
     /// inside the scanned tree is never loaded on its own.
     #[arg(long)]
@@ -458,6 +464,7 @@ fn error_report(e: ScanError) -> Report {
 
 fn run_scan(args: &ScanArgs) -> Verdict {
     let mut report = match load_policy(args.policy.as_deref()) {
+        Ok(policy) if args.tracked_only => def0_git::scan_tracked(&args.path, &policy, RULES),
         Ok(policy) => scan_tree(&args.path, &policy, RULES),
         Err(e) => error_report(e),
     };
@@ -470,7 +477,10 @@ fn run_scan(args: &ScanArgs) -> Verdict {
     if let Some(j) = &args.journal
         && report.verdict() != Verdict::Clean
     {
-        let target = args.path.to_string_lossy();
+        let mut target = args.path.to_string_lossy().into_owned();
+        if args.tracked_only {
+            target.insert_str(0, "scan-tracked:");
+        }
         if let Err(e) =
             journal::append(j, unix_now(), &target, report.verdict(), &report.rule_ids())
         {

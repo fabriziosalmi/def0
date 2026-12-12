@@ -11,7 +11,7 @@ pub mod runner;
 
 use std::path::Path;
 
-use def0_core::engine::{Rule, scan_patch};
+use def0_core::engine::{Rule, scan_patch, scan_tree_scoped};
 use def0_core::policy::Policy;
 use def0_core::{Report, ScanError};
 
@@ -39,6 +39,16 @@ pub fn scan_diff(repo: &Path, base: &str, policy: &Policy, rules: &[&dyn Rule]) 
         Ok(scan_patch(&diff, policy, rules))
     };
     run().unwrap_or_else(error_report)
+}
+
+/// `scan --tracked-only`: the files of the work tree at `root` that its git
+/// index tracks, as they are on disk (SPEC §16, D-049).
+#[must_use]
+pub fn scan_tracked(root: &Path, policy: &Policy, rules: &[&dyn Rule]) -> Report {
+    match Git::new().and_then(|git| git.tracked(root)) {
+        Ok(scope) => scan_tree_scoped(root, &scope, policy, rules),
+        Err(e) => error_report(e),
+    }
 }
 
 /// Scans one commit against its first parent (the empty tree for a root

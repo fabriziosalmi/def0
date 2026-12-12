@@ -1,6 +1,7 @@
 //! Safe walker (SPEC §7): never follows symlinks, never opens special files,
 //! fails closed on escapes, non-UTF-8 names and limit overruns.
 
+use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -106,6 +107,129 @@ fn symlink_escapes(root: &Path, link: &Path, rel: &str) -> Result<bool, ScanErro
 /// Fail-closed: the first symlink escape, special file, non-UTF-8 name,
 /// I/O error or limit overrun aborts the walk.
 pub fn walk(root: &Path, limits: &Limits) -> Result<Vec<Entry>, ScanError> {
+    let (_, items) = list(root, limits, true)?;
+    Ok(items.into_iter().map(|i| i.entry).collect())
+}
+
+/// The part of a tree a restricted scan judges (SPEC §7, D-049), by exact
+/// relative path.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Scope {
+    /// Files and symlinks that must all be in the tree.
+    pub files: BTreeSet<String>,
+    /// Directories judged whole, whatever they hold; one may be missing.
+    pub dirs: BTreeSet<String>,
+}
+
+/// What [`walk_scoped`] found.
+#[derive(Debug)]
+pub struct Scoped {
+    /// The entries to judge, sorted by relative path.
+    pub entries: Vec<Entry>,
+    /// Files, symlinks and special files of the tree that are not judged.
+    pub left_out: u64,
+}
+
+/// Walks the whole of `root` and returns the entries in `scope`, with the
+/// number left out. A symlink in scope brings in what it points to: def0 does
+/// not read through the link, so its target must be judged at its own path.
+///
+/// # Errors
+/// Fail-closed: as [`walk`] for an entry in scope; a file of the scope that
+/// is not in the tree under that exact name (a file system that ignores case
+/// or Unicode normalization opens it under another one, which would otherwise
+/// count as left out); and, wherever they are, a limit overrun, a non-UTF-8
+/// name or a directory that cannot be read, since what is left out could not
+/// be counted.
+pub fn walk_scoped(root: &Path, limits: &Limits, scope: &Scope) -> Result<Scoped, ScanError> {
+    let (root, items) = list(root, limits, false)?;
+    let mut inside = vec![false; items.len()];
+    let mut links = Vec::new();
+    let mut take = |range: std::ops::Range<usize>, links: &mut Vec<usize>| {
+        for i in range {
+            if !std::mem::replace(&mut inside[i], true) && items[i].entry.symlink {
+                links.push(i);
+            }
+        }
+    };
+    for file in &scope.files {
+        let i = items
+            .binary_search_by(|i| i.entry.rel.as_raw().cmp(file))
+            .map_err(|_| {
+                err(
+                    ErrorKind::Input,
+                    "a tracked file is not in the tree under its tracked name: restore it, or stage its removal",
+                    file,
+                )
+            })?;
+        take(i..i + 1, &mut links);
+    }
+    for dir in &scope.dirs {
+        for range in under(&items, dir) {
+            take(range, &mut links);
+        }
+    }
+    let mut followed = HashSet::new();
+    while let Some(i) = links.pop() {
+        let link = &items[i];
+        // Dangling: nothing to judge. An escape is refused below.
+        let Ok(target) = fs::canonicalize(&link.entry.abs) else {
+            continue;
+        };
+        let Ok(target) = target.strip_prefix(&root) else {
+            continue;
+        };
+        let target = target.to_str().ok_or_else(|| {
+            err(
+                ErrorKind::NonUtf8Path,
+                "file name is not UTF-8",
+                link.entry.rel.as_raw(),
+            )
+        })?;
+        if followed.insert(target.to_owned()) {
+            for range in under(&items, target) {
+                take(range, &mut links);
+            }
+        }
+    }
+
+    let mut out = Scoped {
+        entries: Vec::new(),
+        left_out: 0,
+    };
+    for (item, inside) in items.into_iter().zip(inside) {
+        match (inside, item.refused) {
+            (false, _) => out.left_out += 1,
+            (true, Some(e)) => return Err(e),
+            (true, None) => out.entries.push(item.entry),
+        }
+    }
+    Ok(out)
+}
+
+/// The sorted `items` at `path` and below it; all of them when it is empty.
+fn under(items: &[Item], path: &str) -> [std::ops::Range<usize>; 2] {
+    if path.is_empty() {
+        return [0..items.len(), 0..0];
+    }
+    let rel = |i: &Item, s: &str| i.entry.rel.as_raw() < s;
+    let at = items.partition_point(|i| rel(i, path));
+    let same = items.get(at).is_some_and(|i| i.entry.rel.as_raw() == path);
+    let below = format!("{path}/");
+    let from = items.partition_point(|i| rel(i, &below));
+    let len = items[from..].partition_point(|i| i.entry.rel.as_raw().starts_with(&below));
+    [at..at + usize::from(same), from..from + len]
+}
+
+/// An entry of the tree, with the reason def0 refuses to judge it, if any.
+struct Item {
+    entry: Entry,
+    refused: Option<ScanError>,
+}
+
+/// Lists `root` (returned resolved) sorted by relative path. `strict`: the
+/// first entry def0 refuses aborts; otherwise it is listed with its error.
+fn list(root: &Path, limits: &Limits, strict: bool) -> Result<(PathBuf, Vec<Item>), ScanError> {
     let root = fs::canonicalize(root)
         .map_err(|_| ScanError::new(ErrorKind::Io, "cannot resolve scan root"))?;
     if !fs::metadata(&root).map(|m| m.is_dir()).unwrap_or(false) {
@@ -157,18 +281,21 @@ pub fn walk(root: &Path, limits: &Limits) -> Result<Vec<Entry>, ScanError> {
                 .map_err(|_| err(ErrorKind::Io, "cannot stat entry", &rel))?;
 
             if ft.is_symlink() {
-                if symlink_escapes(&root, &abs, &rel)? {
-                    return Err(err(
+                let refused = symlink_escapes(&root, &abs, &rel)?.then(|| {
+                    err(
                         ErrorKind::SymlinkEscape,
                         "symlink points outside the scan root or into .git",
                         &rel,
-                    ));
-                }
-                files.push(Entry {
-                    rel: SafePath::new(rel),
-                    abs,
-                    size: 0,
-                    symlink: true,
+                    )
+                });
+                files.push(Item {
+                    entry: Entry {
+                        rel: SafePath::new(rel),
+                        abs,
+                        size: 0,
+                        symlink: true,
+                    },
+                    refused,
                 });
             } else if ft.is_dir() {
                 if depth == 0 && name == ".git" {
@@ -186,23 +313,38 @@ pub fn walk(root: &Path, limits: &Limits) -> Result<Vec<Entry>, ScanError> {
                 let size = fs::symlink_metadata(&abs)
                     .map_err(|_| err(ErrorKind::Io, "cannot stat file", &rel))?
                     .len();
-                files.push(Entry {
-                    rel: SafePath::new(rel),
-                    abs,
-                    size,
-                    symlink: false,
+                files.push(Item {
+                    entry: Entry {
+                        rel: SafePath::new(rel),
+                        abs,
+                        size,
+                        symlink: false,
+                    },
+                    refused: None,
                 });
             } else {
-                return Err(err(
+                let refused = err(
                     ErrorKind::SpecialFile,
                     "special file (FIFO, socket or device)",
                     &rel,
-                ));
+                );
+                files.push(Item {
+                    entry: Entry {
+                        rel: SafePath::new(rel),
+                        abs,
+                        size: 0,
+                        symlink: false,
+                    },
+                    refused: Some(refused),
+                });
+            }
+            if strict && let Some(e) = files.last_mut().and_then(|i| i.refused.take()) {
+                return Err(e);
             }
         }
     }
-    files.sort_by(|a, b| a.rel.as_raw().cmp(b.rel.as_raw()));
-    Ok(files)
+    files.sort_by(|a, b| a.entry.rel.as_raw().cmp(b.entry.rel.as_raw()));
+    Ok((root, files))
 }
 
 #[cfg(test)]
@@ -309,6 +451,39 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let _l = std::os::unix::net::UnixListener::bind(t.path().join("s.sock")).unwrap();
         let e = walk(t.path(), &Limits::default()).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::SpecialFile);
+    }
+
+    #[test]
+    fn a_scope_keeps_the_errors_of_what_it_holds_and_of_the_listing() {
+        let t = tempfile::tempdir().unwrap();
+        let r = t.path();
+        fs::create_dir_all(r.join("d")).unwrap();
+        fs::write(r.join("d/in"), "x").unwrap();
+        fs::write(r.join("d-out"), "x").unwrap();
+        let _l = std::os::unix::net::UnixListener::bind(r.join("s.sock")).unwrap();
+        let scope = |files: &[&str], dirs: &[&str]| Scope {
+            files: files.iter().map(|s| (*s).to_owned()).collect(),
+            dirs: dirs.iter().map(|s| (*s).to_owned()).collect(),
+        };
+        let limits = Limits::default();
+        // `d` holds `d/in`, not its neighbour `d-out`.
+        let got = walk_scoped(r, &limits, &scope(&[], &["d", "missing"])).unwrap();
+        assert_eq!((names(&got.entries), got.left_out), (vec!["d/in"], 2));
+        let e = walk_scoped(r, &limits, &scope(&["s.sock"], &[])).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::SpecialFile);
+        let e = walk_scoped(r, &limits, &scope(&["d"], &[])).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::Input);
+        // A limit overrun outside the scope: the rest could not be counted.
+        let few = Limits {
+            max_entries: 2,
+            ..limits
+        };
+        let e = walk_scoped(r, &few, &scope(&["d/in"], &[])).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::LimitExceeded);
+        // A link to the root brings the whole tree in, the socket included.
+        symlink(".", r.join("all")).unwrap();
+        let e = walk_scoped(r, &Limits::default(), &scope(&["all"], &[])).unwrap_err();
         assert_eq!(e.kind(), ErrorKind::SpecialFile);
     }
 

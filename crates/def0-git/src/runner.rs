@@ -1,8 +1,8 @@
 //! The safe git runner (SPEC §16, D-030).
 //!
 //! git runs as the system binary, found once on `PATH`, with the environment
-//! cleared and fixed options, and only between commits: the working tree is
-//! never read, so no filter, hook, pager, external diff or textconv that a
+//! cleared and fixed options, and only between commits or on the index: the
+//! working tree is never read, so no filter, hook, pager, external diff or textconv that a
 //! repository configures has anything to run.
 
 use std::ffi::{OsStr, OsString};
@@ -13,6 +13,8 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use def0_core::diff::MAX_DIFF_BYTES;
+use def0_core::model::is_clean_rel_path;
+use def0_core::walk::Scope;
 use def0_core::{ErrorKind, ScanError};
 
 /// Time limit of one git command (`fetch` has its own, [`FETCH_TIMEOUT`]).
@@ -24,16 +26,17 @@ pub const MAX_OUTPUT: usize = MAX_DIFF_BYTES;
 
 /// Settings every command gets on its command line, where they win over
 /// the repository's own `.git/config`. The commands never touch the working
-/// tree, so `core.fsmonitor`, filters and hooks have nothing to run, and the
+/// tree, so filters and hooks have nothing to run, and the
 /// diff's prefixes, renames and relative paths are fixed by its own options.
 /// Set here: what changes the text def0 reads, what makes git reach the
 /// network on its own (a promisor remote's lazy fetch, D-033), what runs a
-/// program through a submodule's diff, and what lets a repository show git
+/// program through a submodule's diff or when git reads the index
+/// (`core.fsmonitor`, D-049), and what lets a repository show git
 /// another history than its objects hold (a commit-graph).
 /// Each transport is pinned by name: a repository's own
 /// `protocol.<name>.allow` is more specific than `protocol.allow` and would
 /// win over it.
-const FIXED: [&str; 12] = [
+const FIXED: [&str; 13] = [
     "core.quotePath=true",
     "diff.suppressBlankEmpty=false",
     "protocol.allow=never",
@@ -46,6 +49,7 @@ const FIXED: [&str; 12] = [
     "credential.helper=",
     "diff.submodule=short",
     "core.commitGraph=false",
+    "core.fsmonitor=false",
 ];
 
 /// A full commit or object id: 40 (SHA-1) or 64 (SHA-256) lowercase hex.
@@ -503,6 +507,52 @@ impl Git {
         self.run(repo, &args, TIMEOUT, MAX_OUTPUT)
     }
 
+    /// What the index of the repository at `root` tracks: its files, and its
+    /// submodules as directories (the index names only their commit).
+    /// `root` must be the top directory of its work tree: git would otherwise
+    /// answer for a repository around it, where `root` may be untracked.
+    ///
+    /// # Errors
+    /// ERROR when `root` is not such a directory, the index cannot be read or
+    /// tracks nothing (git reads a missing index as an empty one), or a path
+    /// is not a clean UTF-8 relative path.
+    pub fn tracked(&self, root: &Path) -> Result<Scope, ScanError> {
+        let top = self.run(root, &["rev-parse", "--show-toplevel"], TIMEOUT, 1 << 20)?;
+        let top = top.strip_suffix(b"\n").unwrap_or(&top);
+        let top = std::str::from_utf8(top)
+            .ok()
+            .and_then(|t| std::fs::canonicalize(t).ok());
+        if top.is_none() || top != std::fs::canonicalize(root).ok() {
+            return Err(ScanError::new(
+                ErrorKind::Input,
+                "the path is not the top directory of a git work tree",
+            ));
+        }
+        let out = self.run(root, &["ls-files", "--stage", "-z"], TIMEOUT, MAX_OUTPUT)?;
+        let mut scope = Scope::default();
+        // `<mode> <id> <stage>\t<path>\0`; a conflicted path has several stages.
+        for line in out.split(|&c| c == 0).filter(|l| !l.is_empty()) {
+            let (mode, path) = std::str::from_utf8(line)
+                .ok()
+                .and_then(|l| l.split_once('\t'))
+                .and_then(|(meta, path)| Some((meta.split_once(' ')?.0, path)))
+                .filter(|(_, path)| is_clean_rel_path(path))
+                .ok_or_else(|| git_err("git listed a tracked path def0 cannot read"))?;
+            match mode {
+                "100644" | "100755" | "120000" => scope.files.insert(path.to_owned()),
+                "160000" => scope.dirs.insert(path.to_owned()),
+                _ => return Err(git_err("git listed a tracked file of an unknown mode")),
+            };
+        }
+        if scope == Scope::default() {
+            return Err(ScanError::new(
+                ErrorKind::Input,
+                "the git index tracks no file: nothing was scanned",
+            ));
+        }
+        Ok(scope)
+    }
+
     /// Lets `file://` remotes stand in for a forge, in tests. Debug builds
     /// and unit tests only: a release binary has no such switch.
     #[cfg(any(test, debug_assertions))]
@@ -629,6 +679,7 @@ mod tests {
             ("credential.helper", "!touch pwned"),
             ("diff.submodule", "diff"),
             ("core.commitGraph", "true"),
+            ("core.fsmonitor", "touch pwned"),
             ("core.quotePath", "false"),
             ("diff.suppressBlankEmpty", "true"),
         ];
@@ -655,6 +706,7 @@ mod tests {
             ("credential.helper", ""),
             ("diff.submodule", "short"),
             ("core.commitGraph", "false"),
+            ("core.fsmonitor", "false"),
             ("core.quotePath", "true"),
             ("diff.suppressBlankEmpty", "false"),
         ] {

@@ -25,7 +25,7 @@ A scan's verdict is the highest over all its findings and errors. Any other exit
 - **D0-SUP**: code that runs on install or build in Python, JavaScript, Go and Rust packages; containers that reach the host; build downloads without verification.
 - **D0-CI**: GitHub Actions pwn requests, expression injection, unpinned actions, widened token permissions.
 - **D0-IDE**: configuration that runs a program when a folder is opened or built: VS Code tasks and settings, Cargo and rustup runners, `.gitmodules` traps, `.envrc`, git configuration and hooks.
-- **D0-AI**: agent configuration that runs a command on its own (Claude Code hooks and others), committed MCP servers, prompt injection and hidden text in agent instruction files, HTML smuggling aimed at agents.
+- **D0-AI**: agent configuration that runs a command on its own (Claude Code hooks and others), MCP servers defined in the tree, prompt injection and hidden text in agent instruction files, HTML smuggling aimed at agents.
 - **D0-GIT**: pull request versions a force-push replaced (`scan-pr`), and repository hardening (`audit-fleet`).
 
 ## Install
@@ -52,6 +52,7 @@ cargo install --locked --git https://github.com/fabriziosalmi/def0 def0-cli
 
 ```sh
 def0 scan ./some-repo                      # a directory tree
+def0 scan . --tracked-only                 # your own checkout: only the files its git index tracks
 git diff | def0 scan-patch -               # a unified diff, without git
 def0 scan-diff ./repo --base origin/main   # what the commits since the merge base add
 def0 scan-pr OWNER/REPO 123                # a GitHub pull request, with every head a force-push replaced
@@ -60,6 +61,8 @@ def0 code-safe DIR                         # scan a folder, open it in the edito
 ```
 
 Every scan takes `--format text|json|sarif`, `--policy FILE` and `--journal FILE`, which appends results that are not CLEAN to a hash-chained incident journal (`def0 journal verify FILE`). An append interrupted before its newline leaves a torn last line that makes the journal fail closed; `def0 journal repair FILE` removes it after checking every complete entry and records the repair in the journal. A journal stops at 256 MiB: verify it, keep its head hash and start a new file. A policy inside the scanned tree is never loaded on its own: in CI it comes from the base commit.
+
+`scan` reads every file, ignored and untracked ones included: a payload next to a `.gitignore` entry must not pass. On your own checkout, where a local build output would fail the gate, `--tracked-only` restricts it to the files the git index tracks. The report then says so and counts the files left out, and PATH must be the top of a git work tree with a readable index, or the result is ERROR. Do not use it on a tree you received: whoever wrote its `.git` chose what is tracked.
 
 Network is used only by `scan-pr`, `audit-fleet`, and the clone of `safe-clone` and `safe-pr`, and only to `github.com`, `api.github.com`, or the clone's HTTPS host. `scan-pr` and `audit-fleet` read the token from `GH_TOKEN` or `GITHUB_TOKEN`.
 

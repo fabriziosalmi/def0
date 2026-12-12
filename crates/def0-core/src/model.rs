@@ -407,6 +407,7 @@ pub struct Report {
     findings: Vec<Finding>,
     errors: Vec<ScanError>,
     files_scanned: u64,
+    left_out: Option<u64>,
 }
 
 impl Report {
@@ -427,9 +428,22 @@ impl Report {
         self.files_scanned = n;
     }
 
+    /// Marks the report as one of a scan restricted to the files git tracks,
+    /// which left `n` files of the tree out (D-049).
+    pub fn set_left_out(&mut self, n: u64) {
+        self.left_out = Some(n);
+    }
+
+    fn add_left_out(&mut self, other: Option<u64>) {
+        if let Some(n) = other {
+            self.left_out = Some(self.left_out.unwrap_or(0).saturating_add(n));
+        }
+    }
+
     /// Adds another report's findings, errors and file count, each path put
     /// under `prefix` (SPEC §16).
     pub fn absorb(&mut self, other: Report, prefix: &str) {
+        self.add_left_out(other.left_out);
         self.findings
             .extend(other.findings.into_iter().map(|f| f.under(prefix)));
         self.errors
@@ -439,6 +453,7 @@ impl Report {
 
     /// Adds another report's findings, errors and file count, paths unchanged.
     pub fn merge(&mut self, other: Report) {
+        self.add_left_out(other.left_out);
         self.findings.extend(other.findings);
         self.errors.extend(other.errors);
         self.files_scanned = self.files_scanned.saturating_add(other.files_scanned);
@@ -473,6 +488,12 @@ impl Report {
     #[must_use]
     pub fn files_scanned(&self) -> u64 {
         self.files_scanned
+    }
+    /// `None` for a full scan; the number of files left out of a scan
+    /// restricted to the files git tracks.
+    #[must_use]
+    pub fn left_out(&self) -> Option<u64> {
+        self.left_out
     }
 
     /// Sorted, unique rule ids of the findings; `D0-ERR-000` first when the verdict is `ERROR`.
@@ -555,6 +576,18 @@ mod tests {
         r.push_error(ScanError::new(ErrorKind::Io, "boom"));
         assert_eq!(r.verdict(), Verdict::Error);
         assert_eq!(r.rule_ids(), vec!["D0-ERR-000", "D0-AI-001", "D0-AI-002"]);
+    }
+
+    #[test]
+    fn a_restricted_scan_stays_marked_when_reports_are_joined() {
+        let mut part = Report::new();
+        part.set_left_out(2);
+        let mut r = Report::new();
+        r.merge(Report::new());
+        assert_eq!(r.left_out(), None);
+        r.merge(part.clone());
+        r.absorb(part, "x");
+        assert_eq!(r.left_out(), Some(4));
     }
 
     #[test]

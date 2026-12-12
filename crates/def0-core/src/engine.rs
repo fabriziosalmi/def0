@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::diff::Status;
 use crate::model::{ErrorKind, Finding, Report, SafePath, ScanError};
 use crate::policy::Policy;
-use crate::walk::{Entry, own_git_dir, walk};
+use crate::walk::{Entry, Scope, own_git_dir, walk, walk_scoped};
 
 /// Git mode of a symlink.
 const SYMLINK_MODE: u32 = 0o120_000;
@@ -186,6 +186,28 @@ pub fn scan_tree(root: &Path, policy: &Policy, rules: &[&dyn Rule]) -> Report {
         }
     };
     scan_entries(report, &entries, policy, rules)
+}
+
+/// [`scan_tree`] restricted to `scope` (SPEC §7, D-049): the report says how
+/// many files it left out. Never fails, as [`scan_tree`].
+#[must_use]
+pub fn scan_tree_scoped(
+    root: &Path,
+    scope: &Scope,
+    policy: &Policy,
+    rules: &[&dyn Rule],
+) -> Report {
+    let mut report = Report::new();
+    match walk_scoped(root, &policy.limits(), scope) {
+        Ok(found) => {
+            report.set_left_out(found.left_out);
+            scan_entries(report, &found.entries, policy, rules)
+        }
+        Err(e) => {
+            report.push_error(e);
+            report
+        }
+    }
 }
 
 /// One kind of file in the root `.git` that makes git run a command.
