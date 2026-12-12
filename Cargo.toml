@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/def0-core", "crates/def0-rules", "crates/def0-hooks", "crates/def0-git", "crates/def0-mcp", "crates/def0-cli"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"

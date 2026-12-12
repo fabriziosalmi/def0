@@ -216,7 +216,7 @@ dependencies = [
 
 [[package]]
 name = "def0-cli"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "clap",
  "def0-core",
@@ -231,7 +231,7 @@ dependencies = [
 
 [[package]]
 name = "def0-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -242,7 +242,7 @@ dependencies = [
 
 [[package]]
 name = "def0-git"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "def0-core",
  "def0-rules",
@@ -253,7 +253,7 @@ dependencies = [
 
 [[package]]
 name = "def0-hooks"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "def0-core",
  "serde_json",
@@ -261,7 +261,7 @@ dependencies = [
 
 [[package]]
 name = "def0-mcp"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "def0-core",
  "def0-git",
@@ -272,7 +272,7 @@ dependencies = [
 
 [[package]]
 name = "def0-rules"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "def0-core",
  "regex",
