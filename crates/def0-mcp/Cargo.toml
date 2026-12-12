@@ -12,10 +12,10 @@ publish = false
 workspace = true
 
 [dependencies]
-def0-core = { version = "0.1.1", path = "../def0-core" }
-def0-git = { version = "0.1.1", path = "../def0-git" }
+def0-core = { version = "0.1.2", path = "../def0-core" }
+def0-git = { version = "0.1.2", path = "../def0-git" }
 serde_json = "1.0.157"
 
 [dev-dependencies]
-def0-rules = { version = "0.1.1", path = "../def0-rules" }
+def0-rules = { version = "0.1.2", path = "../def0-rules" }
 tempfile = "3.27.0"
