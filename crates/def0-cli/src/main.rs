@@ -184,8 +184,9 @@ enum Format {
 struct ScanArgs {
     /// Directory to scan.
     path: PathBuf,
-    /// Scan only the files the git index tracks, as they are on disk, and
-    /// say how many were left out. For a gate on your own checkout: PATH must
+    /// Scan only the files the git index tracks, as they are on disk, with
+    /// submodules whole and whatever a tracked symlink reaches, and say how
+    /// many were left out. For a gate on your own checkout: PATH must
     /// be the top directory of its work tree. Without it every file is
     /// scanned, ignored and untracked ones included (SPEC §16).
     #[arg(long, conflicts_with = "verdict_out")]

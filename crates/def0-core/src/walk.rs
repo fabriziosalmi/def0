@@ -117,7 +117,8 @@ pub fn walk(root: &Path, limits: &Limits) -> Result<Vec<Entry>, ScanError> {
 pub struct Scope {
     /// Files and symlinks that must all be in the tree.
     pub files: BTreeSet<String>,
-    /// Directories judged whole, whatever they hold; one may be missing.
+    /// Directories judged whole, whatever they hold; one may be missing, but
+    /// not be there under another name.
     pub dirs: BTreeSet<String>,
 }
 
@@ -165,17 +166,49 @@ pub fn walk_scoped(root: &Path, limits: &Limits, scope: &Scope) -> Result<Scoped
         take(i..i + 1, &mut links);
     }
     for dir in &scope.dirs {
-        for range in under(&items, dir) {
+        let ranges = under(&items, dir);
+        if ranges.iter().all(std::ops::Range::is_empty) {
+            // Nothing to judge only when it is not there, or empty: found
+            // under another name, it would count as left out.
+            let want = root.join(dir);
+            match fs::canonicalize(&want) {
+                Ok(real) if real == want => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                _ => {
+                    return Err(err(
+                        ErrorKind::Input,
+                        "a submodule is not in the tree under its tracked name",
+                        dir,
+                    ));
+                }
+            }
+        }
+        for range in ranges {
             take(range, &mut links);
         }
     }
     let mut followed = HashSet::new();
     while let Some(i) = links.pop() {
         let link = &items[i];
-        // Dangling: nothing to judge. An escape is refused below.
-        let Ok(target) = fs::canonicalize(&link.entry.abs) else {
-            continue;
+        for crossed in crossed_links(&root, link.entry.rel.as_raw())? {
+            let i = items
+                .binary_search_by(|i| i.entry.rel.as_raw().cmp(&crossed))
+                .map_err(|_| {
+                    err(
+                        ErrorKind::Input,
+                        "a symlink goes through another one that is not in the tree under that name",
+                        items[i].entry.rel.as_raw(),
+                    )
+                })?;
+            take(i..i + 1, &mut links);
+        }
+        let target = match fs::canonicalize(&link.entry.abs) {
+            Ok(target) => target,
+            // Dangling: nothing to judge.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return Err(unresolved(link.entry.rel.as_raw())),
         };
+        // An escape is refused below.
         let Ok(target) = target.strip_prefix(&root) else {
             continue;
         };
@@ -205,6 +238,69 @@ pub fn walk_scoped(root: &Path, limits: &Limits, scope: &Scope) -> Result<Scoped
         }
     }
     Ok(out)
+}
+
+fn unresolved(rel: &str) -> ScanError {
+    err(ErrorKind::Io, "cannot resolve a symlink", rel)
+}
+
+/// The other symlinks that resolving the one at `rel` goes through, as paths
+/// relative to `root`: each is a file of the tree that decides what the first
+/// one reaches. Stops where a name does not exist (a dangling link), and where
+/// the way leaves the root (that link is refused as an escape).
+///
+/// # Errors
+/// ERROR when a step cannot be read, or after 64 links (a loop: macOS stops at
+/// 32 and Linux at 40).
+fn crossed_links(root: &Path, rel: &str) -> Result<Vec<String>, ScanError> {
+    let mut crossed = Vec::new();
+    let mut at = PathBuf::from(rel);
+    let mut pending: Vec<PathBuf> = Vec::new();
+    let mut hops = 0;
+    loop {
+        // `at` is a symlink here: go on from its directory.
+        hops += 1;
+        if hops > 64 {
+            return Err(unresolved(rel));
+        }
+        let target = fs::read_link(root.join(&at)).map_err(|_| unresolved(rel))?;
+        if target.is_absolute() {
+            return Ok(crossed);
+        }
+        at.pop();
+        pending.extend(
+            target
+                .components()
+                .rev()
+                .map(|c| PathBuf::from(c.as_os_str())),
+        );
+        loop {
+            let Some(step) = pending.pop() else {
+                return Ok(crossed);
+            };
+            match step.components().next() {
+                Some(Component::Normal(name)) => at.push(name),
+                Some(Component::ParentDir) => {
+                    if !at.pop() {
+                        return Ok(crossed);
+                    }
+                    continue;
+                }
+                _ => continue,
+            }
+            match fs::symlink_metadata(root.join(&at)) {
+                Ok(m) if m.file_type().is_symlink() => break,
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(crossed),
+                Err(_) => return Err(unresolved(rel)),
+            }
+        }
+        crossed.push(
+            at.to_str()
+                .ok_or_else(|| err(ErrorKind::NonUtf8Path, "file name is not UTF-8", rel))?
+                .to_owned(),
+        );
+    }
 }
 
 /// The sorted `items` at `path` and below it; all of them when it is empty.
