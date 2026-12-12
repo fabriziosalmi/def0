@@ -331,8 +331,13 @@ fn a_hostile_repository_config_runs_nothing() {
     }
     write(&r, ".gitattributes", "* filter=evil diff=evil\n");
     git(&r, &["add", ".gitattributes"]);
+    // With this extension in the index, git asks the fsmonitor program as
+    // soon as it reads the index, `ls-files` included. Set before the filters:
+    // git may re-read a file here, and fails when a filter process exits
+    // without answering.
+    git(&r, &["config", "core.fsmonitor", s]);
+    git(&r, &["update-index", "--fsmonitor"]);
     for k in [
-        "core.fsmonitor",
         "core.pager",
         "pager.ls-files",
         "filter.evil.clean",
@@ -344,9 +349,6 @@ fn a_hostile_repository_config_runs_nothing() {
     ] {
         git(&r, &["config", k, s]);
     }
-    // With this extension in the index, git asks the fsmonitor program as
-    // soon as it reads the index, `ls-files` included.
-    git(&r, &["update-index", "--fsmonitor"]);
     let _ = std::fs::remove_file(&ran);
     git(&r, &["ls-files", "--stage"]);
     assert!(ran.exists(), "the fixture must be able to run something");
