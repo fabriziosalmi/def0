@@ -390,3 +390,139 @@ fn a_restricted_scan_writes_no_ci_verdict_and_is_named_in_the_journal() {
     let (code, out) = def0_in(&["journal", "verify", j], None);
     assert_eq!(code, 0, "{out}");
 }
+
+fn head(r: &Path) -> String {
+    let out = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(r)
+        .output()
+        .unwrap();
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+#[test]
+fn a_submodule_on_disk_under_another_name_is_an_error() {
+    // The parent of the submodule is a link to a directory, so git's `libs/sub`
+    // is `o/sub` in the tree.
+    let (_d, r) = repo();
+    let link = format!("160000,{},libs/sub", head(&r));
+    write(&r, "o/sub/lib.py", PAYLOAD);
+    git(&r, &["update-index", "--add", "--cacheinfo", &link]);
+    let (code, out) = tracked(&r);
+    assert_eq!(code, 0, "not checked out: {out}");
+    symlink("o", r.join("libs")).unwrap();
+    let (code, out) = tracked(&r);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("a submodule is not in the tree"), "{out}");
+
+    // Another case, where the file system ignores it (macOS by default).
+    let (_d, r) = repo();
+    write(&r, "Libs/sub/lib.py", PAYLOAD);
+    git(&r, &["update-index", "--add", "--cacheinfo", &link]);
+    let (code, out) = tracked(&r);
+    let same = r.join("libs").exists();
+    assert_eq!(code, if same { 3 } else { 0 }, "{out}");
+}
+
+#[test]
+fn a_bare_repository_committed_in_a_folder_does_not_answer_for_it() {
+    let (_d, r) = repo();
+    let t = r.join("tools");
+    std::fs::create_dir(&t).unwrap();
+    git(&t, &["init", "-q", "--bare", "."]);
+    git(&t, &["config", "core.bare", "false"]);
+    git(&t, &["config", "core.worktree", "."]);
+    write(&t, "readme", "hi\n");
+    git(&t, &["add", "readme"]);
+    git(&t, &["commit", "-qm", "another history"]);
+    write(&t, "evil.py", PAYLOAD);
+    let (code, out) = tracked(&t);
+    assert_eq!(code, 3, "{out}");
+    // The same folder must not give the other commands its history either.
+    let path = t.to_str().unwrap();
+    for args in [
+        &["scan-diff", path, "--base", "HEAD"][..],
+        &["scan-history", path],
+    ] {
+        let (code, out) = def0_in(args, None);
+        assert_eq!(code, 3, "{args:?}: {out}");
+    }
+}
+
+#[test]
+fn a_git_that_the_checkout_provides_never_runs() {
+    let (d, r) = repo();
+    let ran = d.path().join("ran");
+    let real = std::env::var("PATH").unwrap();
+    let bin = r.join("node_modules/.bin");
+    let script = format!(
+        "#!/bin/sh\ntouch '{}'\nPATH='{real}' exec git \"$@\"\n",
+        ran.display()
+    );
+    write(&r, "node_modules/.bin/git", script);
+    std::fs::set_permissions(bin.join("git"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    // A folder outside the checkout whose `git` points into it.
+    let out_bin = d.path().join("shim");
+    std::fs::create_dir(&out_bin).unwrap();
+    symlink(bin.join("git"), out_bin.join("git")).unwrap();
+    // And the reverse: a link in the checkout to a program outside it.
+    let in_bin = r.join("tools");
+    std::fs::create_dir(&in_bin).unwrap();
+    std::fs::copy(bin.join("git"), d.path().join("wrapper")).unwrap();
+    symlink(d.path().join("wrapper"), in_bin.join("git")).unwrap();
+    let path = r.to_str().unwrap();
+    for dir in [&bin, &out_bin, &in_bin] {
+        let env = format!("{}:{real}", dir.display());
+        for args in [
+            &["scan", path, "--tracked-only"][..],
+            &["scan-diff", path, "--base", "HEAD"],
+            &["scan-history", path],
+        ] {
+            let (code, out) = def0_in(args, Some(&env));
+            assert_eq!(code, 3, "{args:?}: {out}");
+            assert!(out.contains("inside the checkout"), "{args:?}: {out}");
+            assert!(!ran.exists(), "{args:?} ran the checkout's git");
+        }
+    }
+}
+
+#[test]
+fn every_link_on_the_way_is_judged_and_one_that_cannot_be_resolved_is_an_error() {
+    // `p` goes through the ignored link `bin/.vscode`, which is what opens
+    // `t` as editor configuration.
+    let (_d, r) = repo();
+    write(&r, "t/x", "1\n");
+    symlink("../t", r.join("bin/.vscode")).unwrap();
+    symlink("bin/.vscode", r.join("p")).unwrap();
+    git(&r, &["add", "p", "t"]);
+    let (full_code, full_out) = full(&r);
+    assert!(full_out.contains("bin/.vscode"), "{full_code}: {full_out}");
+    let (code, out) = tracked(&r);
+    assert!(out.contains("bin/.vscode"), "{code}: {out}");
+
+    let (_d, r) = repo();
+    symlink("b", r.join("a")).unwrap();
+    symlink("a", r.join("b")).unwrap();
+    git(&r, &["add", "a", "b"]);
+    let (code, out) = tracked(&r);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("cannot resolve a symlink"), "{out}");
+}
+
+/// musl, the release target, refuses to resolve a path longer than 4096 bytes
+/// that the kernel opens: such a link works, so it is not a dangling one.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_link_too_long_for_the_c_library_is_not_taken_for_a_dangling_one() {
+    let (_d, r) = repo();
+    write(&r, "bin/evil.py", PAYLOAD);
+    std::fs::create_dir(r.join("src")).unwrap();
+    write(&r, "src/keep", "1\n");
+    let pad = "./".repeat(1500);
+    symlink(format!("{pad}src"), r.join("e")).unwrap();
+    symlink(format!("e/{pad}../bin/evil.py"), r.join("run.py")).unwrap();
+    git(&r, &["add", "src", "e", "run.py"]);
+    assert!(std::fs::read_to_string(r.join("run.py")).is_ok());
+    let (code, out) = tracked(&r);
+    assert!(matches!(code, 2 | 3), "{code}: {out}");
+}

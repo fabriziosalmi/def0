@@ -82,6 +82,16 @@ fn git_err(detail: &'static str) -> ScanError {
     ScanError::new(ErrorKind::Git, detail)
 }
 
+/// The checkout `repo` is in: the nearest directory, from `repo` up, that has
+/// a `.git` entry. git refuses to commit an entry of that name, so content
+/// that was merged cannot fake one.
+fn checkout_of(repo: &Path) -> Option<PathBuf> {
+    let repo = std::fs::canonicalize(repo).ok()?;
+    repo.ancestors()
+        .find(|d| d.join(".git").symlink_metadata().is_ok())
+        .map(Path::to_path_buf)
+}
+
 /// The git binary and the private directories its commands run with.
 pub struct Git {
     bin: PathBuf,
@@ -153,7 +163,29 @@ impl Git {
         self.https = true;
     }
 
-    fn command(&self, repo: &Path) -> Command {
+    /// Refuses a git that the checkout itself provides: `npm run` and direnv
+    /// put directories of the checkout on `PATH`, and def0 never runs what it
+    /// judges (D-049). Both where the entry is and what it points to count.
+    fn not_from(&self, checkout: &Path) -> Result<(), ScanError> {
+        let entry = self.bin.parent().map(std::fs::canonicalize);
+        let resolved = [entry, Some(std::fs::canonicalize(&self.bin))];
+        for p in resolved.into_iter().flatten() {
+            if p.map_err(|_| git_err("cannot resolve the git on PATH"))?
+                .starts_with(checkout)
+            {
+                return Err(git_err(
+                    "the git on PATH is inside the checkout it would judge",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn command(&self, repo: &Path) -> Result<Command, ScanError> {
+        let checkout = checkout_of(repo);
+        if let Some(checkout) = &checkout {
+            self.not_from(checkout)?;
+        }
         let mut c = Command::new(&self.bin);
         c.env_clear()
             .env("PATH", &self.path_env)
@@ -185,6 +217,11 @@ impl Git {
         }
         if self.https {
             c.arg("-c").arg("protocol.https.allow=always");
+        } else if checkout.is_some() {
+            // A folder of the checkout can hold the files of a bare
+            // repository, committed like any other: git would take its index
+            // and history for those of the checkout.
+            c.arg("-c").arg("safe.bareRepository=explicit");
         }
         #[cfg(any(test, debug_assertions))]
         if self.allow_file {
@@ -193,7 +230,7 @@ impl Git {
         c.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        c
+        Ok(c)
     }
 
     /// Runs `git <args>` in `repo` and returns its standard output.
@@ -208,7 +245,7 @@ impl Git {
         timeout: Duration,
         cap: usize,
     ) -> Result<Vec<u8>, ScanError> {
-        let mut cmd = self.command(repo);
+        let mut cmd = self.command(repo)?;
         cmd.args(args);
         let mut child = cmd.spawn().map_err(|_| git_err("git cannot start"))?;
         let deadline = Instant::now() + timeout;
@@ -517,6 +554,14 @@ impl Git {
     /// tracks nothing (git reads a missing index as an empty one), or a path
     /// is not a clean UTF-8 relative path.
     pub fn tracked(&self, root: &Path) -> Result<Scope, ScanError> {
+        // Asked first and without git: a git older than 2.38 ignores
+        // `safe.bareRepository`.
+        if root.join(".git").symlink_metadata().is_err() {
+            return Err(ScanError::new(
+                ErrorKind::Input,
+                "the path is not the top directory of a git work tree",
+            ));
+        }
         let top = self.run(root, &["rev-parse", "--show-toplevel"], TIMEOUT, 1 << 20)?;
         let top = top.strip_suffix(b"\n").unwrap_or(&top);
         let top = std::str::from_utf8(top)
